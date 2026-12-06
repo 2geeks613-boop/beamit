@@ -1,0 +1,134 @@
+# Unofficial OpenAPI description of the JustBeamIt v0 API.
+# Reverse-engineered from browser traffic; not endorsed by JustBeamIt.
+openapi: 3.0.3
+info:
+  title: JustBeamIt v0 (unofficial)
+  version: "0.1.0"
+  description: >
+    Reverse-engineered description of api.justbeamit.com/v0. The 6-character
+    transfer code is the only identifier; there is no auth token.
+servers:
+  - url: https://api.justbeamit.com/v0
+paths:
+  /transfer:
+    post:
+      summary: Create a transfer
+      responses:
+        "200":
+          description: Transfer code
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: string
+                    example: abc123
+  /transfer/{code}:
+    get:
+      summary: Fetch the manifest
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Manifest
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string }
+                      files:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            name: { type: string }
+                            path: { type: string }
+                            size: { type: integer }
+                            type: { type: string }
+  /transfer/{code}/sync:
+    patch:
+      summary: Send the manifest (sender)
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+              description: JSON-encoded {"files": [...]}
+      responses:
+        "200":
+          description: ok
+  /transfer/{code}/transfer:
+    patch:
+      summary: Send file bytes (sender)
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: ok
+  /transfer/{code}/stop:
+    patch:
+      summary: Finish the transfer (sender)
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: ok
+  /transfer/{code}/start:
+    get:
+      summary: Download the transfer body (receiver)
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: >
+            Raw file bytes (single file, application/octet-stream) or a ZIP
+            (multiple files, application/zip).
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            application/zip:
+              schema: { type: string, format: binary }
+  /transfer/{code}/wait:
+    get:
+      summary: WebSocket that pushes state transitions (sender)
+      description: >
+        Upgrade to WebSocket. Pushes JSON text frames {"data": "SYNC_TRANSFER"}
+        then {"data": "START_TRANSFER"}.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "101":
+          description: Switching Protocols

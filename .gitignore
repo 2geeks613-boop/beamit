@@ -1,0 +1,9 @@
+build/
+dist/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info
+.pytest_cache/
+demos/resources/
+demos/downloaded/

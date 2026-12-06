@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "beamit"
+version = "0.1.0"
+description = "Client for the JustBeamIt v0 transfer API"
+readme = "readme.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Your Name", email = "you@example.com" }]
+keywords = ["justbeamit", "file-transfer", "p2p", "cli"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Communications :: File Sharing",
+    "Environment :: Console",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+beamit = "beamit.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/YOURNAME/beamit"
+Issues = "https://github.com/YOURNAME/beamit/issues"
+
+[tool.setuptools.packages.find]
+include = ["beamit*"]

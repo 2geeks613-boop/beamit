@@ -1,0 +1,474 @@
+"""The BeamIt client: sender and receiver flows for the v0 API."""
+
+from __future__ import annotations
+
+import io
+import json
+import mimetypes
+import os
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from dataclasses import dataclass
+from typing import Callable, Iterable
+
+from .constants import (
+    API_BASE,
+    DEFAULT_TIMEOUT,
+    ORIGIN,
+    REFERER,
+    USER_AGENT,
+    WAIT_TIMEOUT,
+)
+from .websocket import WebSocket, WebSocketError
+
+ProgressCallback = Callable[[float], None]
+
+
+class BeamItError(RuntimeError):
+    """Raised when the API returns an unexpected response."""
+
+
+def _log(msg: str) -> None:
+    print(f"[beamit] {msg}", file=sys.stderr, flush=True)
+
+
+@dataclass
+class FileEntry:
+    name: str
+    path: str
+    size: int
+    type: str
+
+    def to_manifest(self) -> dict:
+        return {"name": self.name, "path": self.path, "size": self.size, "type": self.type}
+
+
+def _request(
+    method: str,
+    path: str,
+    *,
+    body: bytes | None = None,
+    content_type: str | None = None,
+) -> urllib.request.Request:
+    url = f"{API_BASE}{path}"
+    headers = {
+        "Origin": ORIGIN,
+        "Referer": REFERER,
+        "User-Agent": USER_AGENT,
+        "Accept": "*/*",
+        "Accept-Language": "en-GB,en;q=0.9",
+    }
+    if content_type is not None:
+        headers["Content-Type"] = content_type
+    return urllib.request.Request(url, data=body, method=method, headers=headers)
+
+
+def _json_call(
+    method: str,
+    path: str,
+    *,
+    body: bytes | None = None,
+    content_type: str | None = None,
+    timeout: int = DEFAULT_TIMEOUT,
+):
+    req = _request(method, path, body=body, content_type=content_type)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")
+        raise BeamItError(f"{method} {path} -> HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise BeamItError(f"{method} {path} -> {exc.reason}") from exc
+
+    if not raw:
+        return None
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise BeamItError(f"{method} {path} -> non-JSON response: {raw[:200]!r}") from exc
+    return payload.get("data")
+
+
+def _entry_for(path: str, *, arcname: str | None = None) -> FileEntry:
+    name = arcname or os.path.basename(path)
+    size = os.path.getsize(path)
+    mime, _ = mimetypes.guess_type(name)
+    return FileEntry(
+        name=name,
+        path=f"/{name}",
+        size=size,
+        type=mime or "application/octet-stream",
+    )
+
+
+def _build_zip(paths: list[str]) -> str:
+    """Build a ZIP of all files on disk and return its temp path."""
+    fd, zip_path = tempfile.mkstemp(prefix="beamit-", suffix=".zip")
+    os.close(fd)
+    try:
+        total = len(paths)
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for i, path in enumerate(paths, 1):
+                size = os.path.getsize(path)
+                _log(f"zipping {i}/{total}: {os.path.basename(path)} ({size} bytes)")
+                zf.write(path, arcname=os.path.basename(path))
+        zip_size = os.path.getsize(zip_path)
+        _log(f"zip built: {zip_size} bytes at {zip_path}")
+        return zip_path
+    except BaseException:
+        try:
+            os.unlink(zip_path)
+        except OSError:
+            pass
+        raise
+
+
+def _filename_from_disposition(cdisp: str, fallback: str) -> str:
+    """Extract the filename from a Content-Disposition header value.
+
+    HTTP headers are decoded as Latin-1 by urllib, but JustBeamIt sends the
+    filename as raw UTF-8 bytes. Re-encode as Latin-1 and decode as UTF-8 to
+    recover the original name.
+    """
+    marker = "filename="
+    idx = cdisp.find(marker)
+    if idx == -1:
+        return fallback
+    name = cdisp[idx + len(marker):].strip()
+    if name.startswith('"') and name.endswith('"'):
+        name = name[1:-1]
+    try:
+        name = name.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    return os.path.basename(name) or fallback
+
+
+def get_manifest(code: str) -> dict:
+    """Fetch the manifest for a transfer. Returns the raw `data` dict."""
+    url = f"{API_BASE}/transfer/{code}"
+    headers = {
+        "Referer": f"{ORIGIN}/{code}",
+        "User-Agent": USER_AGENT,
+        "Accept": "*/*",
+        "Accept-Language": "en-GB,en;q=0.9",
+    }
+    req = urllib.request.Request(url, method="GET", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")
+        raise BeamItError(
+            f"GET /transfer/{code} -> HTTP {exc.code}: {detail}"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise BeamItError(f"GET /transfer/{code} -> {exc.reason}") from exc
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise BeamItError(
+            f"GET /transfer/{code} -> non-JSON response: {raw[:200]!r}"
+        ) from exc
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise BeamItError(f"unexpected manifest response: {data!r}")
+    if data.get("error"):
+        raise BeamItError(f"transfer error: {data['error']}")
+    return data
+
+
+class BeamIt:
+    """Client for the JustBeamIt v0 transfer API."""
+
+    def __init__(self, *, verbose: bool = False) -> None:
+        self.verbose = verbose
+
+    def _log(self, msg: str) -> None:
+        if self.verbose:
+            _log(msg)
+
+    # -- sender ------------------------------------------------------------
+
+    def create(self) -> str:
+        """Create a new transfer and return its 6-character code."""
+        self._log("POST /transfer")
+        code = _json_call("POST", "/transfer", body=b"", content_type="text/plain")
+        if not isinstance(code, str) or len(code) != 6:
+            raise BeamItError(f"unexpected transfer code: {code!r}")
+        return code
+
+    def wait_for_state(self, code: str, target: str) -> None:
+        """Open the /wait WebSocket and block until it pushes `target`."""
+        url = f"wss://api.justbeamit.com/v0/transfer/{code}/wait"
+        self._log(f"opening websocket {url} (waiting for {target})")
+        try:
+            with WebSocket(url) as ws:
+                while True:
+                    raw = ws.recv_text()
+                    self._log(f"/wait pushed: {raw!r}")
+                    try:
+                        state = json.loads(raw).get("data")
+                    except json.JSONDecodeError as exc:
+                        raise BeamItError(f"unexpected /wait frame: {raw!r}") from exc
+                    if state == target:
+                        return
+                    if state in ("SYNC_TRANSFER", "START_TRANSFER"):
+                        continue
+                    raise BeamItError(f"unexpected /wait state: {state!r}")
+        except WebSocketError as exc:
+            raise BeamItError(str(exc)) from exc
+
+    def send_manifest(self, code: str, files: Iterable[FileEntry]) -> None:
+        manifest = {"files": [f.to_manifest() for f in files]}
+        body = json.dumps(manifest).encode("utf-8")
+        self._log(f"PATCH /transfer/{code}/sync ({len(body)} bytes)")
+        result = _json_call(
+            "PATCH",
+            f"/transfer/{code}/sync",
+            body=body,
+            content_type="text/plain;charset=UTF-8",
+        )
+        if result != "ok":
+            raise BeamItError(f"unexpected /sync response: {result!r}")
+
+    def _stream_file(
+        self,
+        code: str,
+        path: str,
+        label: str,
+        on_progress: ProgressCallback | None = None,
+    ) -> None:
+        size = os.path.getsize(path)
+        self._log(f"uploading {label} ({size} bytes)")
+        with open(path, "rb") as fh:
+            body = fh.read()
+
+        url = f"{API_BASE}/transfer/{code}/transfer"
+        headers = {
+            "Origin": ORIGIN,
+            "Referer": REFERER,
+            "User-Agent": USER_AGENT,
+            "Accept": "*/*",
+            "Accept-Language": "en-GB,en;q=0.9",
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(body)),
+        }
+        req = urllib.request.Request(url, data=body, method="PATCH", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=WAIT_TIMEOUT) as resp:
+                raw = resp.read()
+            self._log(f"upload complete ({label}): {raw[:200]!r}")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")
+            raise BeamItError(
+                f"PATCH /transfer/{code}/transfer ({label}) -> HTTP {exc.code}: {detail}"
+            ) from exc
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise BeamItError(
+                f"PATCH /transfer/{code}/transfer ({label}) -> connection closed "
+                f"mid-upload ({len(body)} bytes): {exc}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise BeamItError(
+                f"PATCH /transfer/{code}/transfer ({label}) -> {exc.reason}"
+            ) from exc
+
+        if not raw:
+            raise BeamItError(f"unexpected /transfer response ({label}): empty body")
+        try:
+            result = json.loads(raw).get("data")
+        except json.JSONDecodeError as exc:
+            raise BeamItError(
+                f"unexpected /transfer response ({label}): {raw[:200]!r}"
+            ) from exc
+        if result != "ok":
+            raise BeamItError(
+                f"unexpected /transfer response ({label}): {result!r}"
+            )
+        if on_progress is not None:
+            on_progress(100.0)
+        self._log(f"finished {label}")
+
+    def stop(self, code: str) -> None:
+        self._log(f"PATCH /transfer/{code}/stop")
+        result = _json_call("PATCH", f"/transfer/{code}/stop")
+        if result != "ok":
+            raise BeamItError(f"unexpected /stop response: {result!r}")
+
+    def send(
+        self,
+        paths: list[str],
+        *,
+        on_code: Callable[[str], None] | None = None,
+        on_progress: ProgressCallback | None = None,
+    ) -> str:
+        """Run the full sender flow for the given local files. Returns the code."""
+        if not paths:
+            raise BeamItError("no files to send")
+
+        self._log(f"preparing {len(paths)} file(s)")
+        entries = [_entry_for(p) for p in paths]
+        for e in entries:
+            self._log(f"  manifest entry: {e.name} ({e.size} bytes, {e.type})")
+
+        zip_path: str | None = None
+        try:
+            self._log("step 1/4: creating transfer")
+            code = self.create()
+            self._log(f"transfer created: {code}")
+            if on_code is not None:
+                on_code(code)
+
+            if len(paths) > 1:
+                self._log("step 2/4: building zip")
+                zip_path = _build_zip(paths)
+            else:
+                self._log("step 2/4: single file, no zip needed")
+
+            self._log("step 3/4: waiting for receiver to sync (SYNC_TRANSFER)")
+            self.wait_for_state(code, "SYNC_TRANSFER")
+            self._log("receiver synced; sending manifest")
+            self.send_manifest(code, entries)
+            self._log("manifest sent; waiting for receiver to start (START_TRANSFER)")
+            self.wait_for_state(code, "START_TRANSFER")
+
+            self._log("step 4/4: receiver ready; sending file data")
+            if len(paths) == 1:
+                self._stream_file(code, paths[0], os.path.basename(paths[0]), on_progress)
+            else:
+                assert zip_path is not None
+                self._stream_file(code, zip_path, f"zip ({len(paths)} files)", on_progress)
+            self._log("file data sent; stopping transfer")
+            self.stop(code)
+            self._log("transfer stopped")
+            return code
+        finally:
+            if zip_path is not None:
+                try:
+                    os.unlink(zip_path)
+                except OSError:
+                    pass
+
+    # -- receiver ----------------------------------------------------------
+
+    def _download_archive(self, code: str) -> tuple[bytes, str, str]:
+        self._log(f"GET /transfer/{code}/start")
+        url = f"{API_BASE}/transfer/{code}/start"
+        headers = {
+            "Referer": f"{ORIGIN}/{code}",
+            "User-Agent": USER_AGENT,
+            "Accept": (
+                "text/html,application/xhtml+xml,application/xml;q=0.9,"
+                "image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,"
+                "application/signed-exchange;v=b3;q=0.7"
+            ),
+            "Accept-Language": "en-GB,en;q=0.9",
+            "Upgrade-Insecure-Requests": "1",
+        }
+        req = urllib.request.Request(url, method="GET", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=WAIT_TIMEOUT) as resp:
+                data = resp.read()
+                ctype = resp.headers.get("Content-Type", "")
+                cdisp = resp.headers.get("Content-Disposition", "")
+            self._log(
+                f"downloaded {len(data)} bytes "
+                f"(Content-Type={ctype!r}, Content-Disposition={cdisp!r})"
+            )
+            return data, ctype, cdisp
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")
+            raise BeamItError(
+                f"GET /transfer/{code}/start -> HTTP {exc.code}: {detail}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise BeamItError(f"GET /transfer/{code}/start -> {exc.reason}") from exc
+
+    def _wait_for_start(self, code: str, *, timeout: float = 600.0) -> None:
+        """Wait until the sender has published a manifest for this transfer."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self._log("receiver: GET /transfer/{code} (poll manifest)")
+            try:
+                manifest = get_manifest(code)
+            except BeamItError as exc:
+                msg = str(exc)
+                if "stream initialized" in msg:
+                    self._log("receiver: stream already initialized; proceeding to /start")
+                    return
+                if "FAILURE" in msg:
+                    raise BeamItError(
+                        f"transfer {code} failed before the receiver was ready"
+                    ) from exc
+                raise
+            status = manifest.get("status")
+            files = manifest.get("files") or []
+            self._log(f"receiver: manifest status={status!r} files={len(files)}")
+            if status in ("FAILURE", "STOPPED", "EXPIRED"):
+                raise BeamItError(f"transfer is {status}")
+            if files:
+                return
+            time.sleep(1.0)
+        raise BeamItError("timed out waiting for sender to publish manifest")
+
+    def receive(
+        self,
+        code: str,
+        dest_dir: str,
+        *,
+        raw: bool = False,
+        wait: bool = True,
+        on_progress: ProgressCallback | None = None,
+    ) -> list[str]:
+        """Download the transfer and extract it into dest_dir."""
+        os.makedirs(dest_dir, exist_ok=True)
+        if wait:
+            self._wait_for_start(code)
+        data, ctype, cdisp = self._download_archive(code)
+        self._log(f"first 64 bytes: {data[:64]!r}")
+        self._log(f"last 64 bytes:  {data[-64:]!r}")
+        if data[:15].lower() == b"<!doctype html>":
+            raise BeamItError(
+                "GET /start returned the website HTML, not file data. The transfer "
+                "is probably already stopped or expired. Start the receiver before "
+                "the sender finishes uploading (receive waits by default)."
+            )
+        if raw:
+            out_path = os.path.join(dest_dir, f"{code}.bin")
+            with open(out_path, "wb") as fh:
+                fh.write(data)
+            self._log(f"saved raw bytes to {out_path} ({len(data)} bytes)")
+            if on_progress is not None:
+                on_progress(100.0)
+            return [out_path]
+
+        is_zip = "zip" in ctype.lower()
+        if is_zip:
+            saved: list[str] = []
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    safe_name = os.path.basename(info.filename) or "download"
+                    out_path = os.path.join(dest_dir, safe_name)
+                    with zf.open(info) as src, open(out_path, "wb") as dst:
+                        dst.write(src.read())
+                    saved.append(out_path)
+            if on_progress is not None:
+                on_progress(100.0)
+            return saved
+
+        safe_name = _filename_from_disposition(cdisp, f"{code}.bin")
+        out_path = os.path.join(dest_dir, safe_name)
+        with open(out_path, "wb") as fh:
+            fh.write(data)
+        self._log(f"saved {out_path} ({len(data)} bytes)")
+        if on_progress is not None:
+            on_progress(100.0)
+        return [out_path]
