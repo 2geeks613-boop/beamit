@@ -95,15 +95,71 @@ def _json_call(
 
 
 def _entry_for(path: str, *, arcname: str | None = None) -> FileEntry:
-    name = arcname or os.path.basename(path)
+    """Build a manifest entry for a local file.
+
+    `arcname` is the path the file should appear as inside the transfer
+    (e.g. "test/tmp.txt" for a file inside a folder called "test"). It is
+    used verbatim for both the manifest `path` (prefixed with "/") and the
+    ZIP entry name, matching what the browser sends.
+    """
+    rel = arcname or os.path.basename(path)
+    name = os.path.basename(rel)
     size = os.path.getsize(path)
     mime, _ = mimetypes.guess_type(name)
     return FileEntry(
         name=name,
-        path=f"/{name}",
+        path=f"/{rel}",
         size=size,
         type=mime or "application/octet-stream",
     )
+
+
+def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
+    """Expand directories into (local_path, arcname) pairs.
+
+    A file passed directly keeps its basename as the arcname. A directory
+    passed directly is walked recursively; each contained file's arcname is
+    "<dirname>/<relative path within dir>", matching the browser's behaviour
+    when a folder is dropped onto justbeamit.com.
+    """
+    pairs: list[tuple[str, str]] = []
+    for p in paths:
+        if os.path.isdir(p):
+            base = os.path.basename(os.path.normpath(p))
+            for root, _dirs, files in os.walk(p):
+                for fname in files:
+                    full = os.path.join(root, fname)
+                    rel = os.path.relpath(full, p)
+                    arcname = os.path.join(base, rel).replace(os.sep, "/")
+                    pairs.append((full, arcname))
+        else:
+            pairs.append((p, os.path.basename(p)))
+    return pairs
+````
+
+beamit/beamit/client.py
+````python
+<<<<<<< SEARCH
+def _build_zip(paths: list[str]) -> str:
+    """Build a ZIP of all files on disk and return its temp path."""
+    fd, zip_path = tempfile.mkstemp(prefix="beamit-", suffix=".zip")
+    os.close(fd)
+    try:
+        total = len(paths)
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for i, path in enumerate(paths, 1):
+                size = os.path.getsize(path)
+                _log(f"zipping {i}/{total}: {os.path.basename(path)} ({size} bytes)")
+                zf.write(path, arcname=os.path.basename(path))
+        zip_size = os.path.getsize(zip_path)
+        _log(f"zip built: {zip_size} bytes at {zip_path}")
+        return zip_path
+    except BaseException:
+        try:
+            os.unlink(zip_path)
+        except OSError:
+            pass
+        raise
 
 
 def _build_zip(paths: list[str]) -> str:
@@ -312,10 +368,14 @@ class BeamIt:
         if not paths:
             raise BeamItError("no files to send")
 
-        self._log(f"preparing {len(paths)} file(s)")
-        entries = [_entry_for(p) for p in paths]
+        pairs = _expand_paths(paths)
+        if not pairs:
+            raise BeamItError("no files to send")
+
+        self._log(f"preparing {len(pairs)} file(s)")
+        entries = [_entry_for(local, arcname=arc) for local, arc in pairs]
         for e in entries:
-            self._log(f"  manifest entry: {e.name} ({e.size} bytes, {e.type})")
+            self._log(f"  manifest entry: {e.path} ({e.size} bytes, {e.type})")
 
         zip_path: str | None = None
         try:
@@ -325,11 +385,22 @@ class BeamIt:
             if on_code is not None:
                 on_code(code)
 
-            if len(paths) > 1:
+            if len(pairs) > 1:
                 self._log("step 2/4: building zip")
-                zip_path = _build_zip(paths)
+                zip_path = _build_zip(pairs)
             else:
                 self._log("step 2/4: single file, no zip needed")
+````
+
+beamit/beamit/client.py
+````python
+<<<<<<< SEARCH
+            self._log("step 4/4: receiver ready; sending file data")
+            if len(paths) == 1:
+                self._stream_file(code, paths[0], os.path.basename(paths[0]), on_progress)
+            else:
+                assert zip_path is not None
+                self._stream_file(code, zip_path, f"zip ({len(paths)} files)", on_progress)
 
             self._log("step 3/4: waiting for receiver to sync (SYNC_TRANSFER)")
             self.wait_for_state(code, "SYNC_TRANSFER")
@@ -455,11 +526,25 @@ class BeamIt:
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
-                    safe_name = os.path.basename(info.filename) or "download"
-                    out_path = os.path.join(dest_dir, safe_name)
+                    # Preserve folder structure, but guard against path
+                    # traversal (absolute paths or ".." components).
+                    rel = info.filename.replace("\\", "/").lstrip("/")
+                    parts = [p for p in rel.split("/") if p not in ("", ".", "..")]
+                    if not parts:
+                        continue
+                    out_path = os.path.join(dest_dir, *parts)
+                    os.makedirs(os.path.dirname(out_path) or dest_dir, exist_ok=True)
                     with zf.open(info) as src, open(out_path, "wb") as dst:
                         dst.write(src.read())
                     saved.append(out_path)
+````
+
+beamit/beamit/cli.py
+````python
+<<<<<<< SEARCH
+    p_send = sub.add_parser("send", help="send one or more files")
+    p_send.add_argument("files", nargs="+", help="local file paths")
+    p_send.set_defaults(func=_cmd_send)
             if on_progress is not None:
                 on_progress(100.0)
             return saved

@@ -22,14 +22,29 @@ pip install .
 
 ## CLI
 
-Send one or more files:
+Send one or more files or folders (folders are sent recursively, preserving
+their structure):
 
 ```
 $ beamit send file.zip
 code: abc123
 waiting for receiver...
 done: abc123
+
+$ beamit send my-folder/
+code: abc123
+waiting for receiver...
+done: abc123
 ```
+````
+
+beamit/readme.md
+````
+<<<<<<< SEARCH
+- **Single vs multi-file**: one file is streamed as raw bytes
+  (`Content-Type: application/octet-stream`); multiple files are zipped
+  (`Content-Type: application/zip`). Trust the Content-Type, not the magic
+  bytes — `.xlsx`/`.docx` are ZIPs too.
 
 Receive by code:
 
