@@ -416,8 +416,10 @@ class BeamIt:
         pairs: list[tuple[str, str]],
         on_progress: ProgressCallback | None = None,
         on_progress_detail: ProgressDetailCallback | None = None,
-    ) -> None:
+    ) -> int:
         """Zip `pairs` and upload the archive as it is produced.
+
+        Returns the total number of bytes uploaded (the compressed size).
 
         Compression and upload overlap: `zipfile` writes into a `_ChunkedSink`
         which blocks until each 10 MiB chunk has been PATCHed to the server.
@@ -464,6 +466,7 @@ class BeamIt:
             on_progress(100.0)
         if on_progress_detail is not None:
             on_progress_detail(100.0, sent, sent, 0.0)
+        return sent
 
     def stop(self, code: str) -> None:
         self._log(f"PATCH /transfer/{code}/stop")
@@ -478,8 +481,17 @@ class BeamIt:
         on_code: Callable[[str], None] | None = None,
         on_progress: ProgressCallback | None = None,
         on_progress_detail: ProgressDetailCallback | None = None,
+        on_summary: Callable[[int, int], None] | None = None,
     ) -> str:
-        """Run the full sender flow for the given local files. Returns the code."""
+        """Run the full sender flow for the given local files. Returns the code.
+
+        If `on_summary` is given, it is called once with
+        `(input_bytes, uploaded_bytes)` after the upload completes:
+        `input_bytes` is the sum of the input file sizes, and
+        `uploaded_bytes` is the number of bytes actually sent over the wire
+        (the compressed size for multi-file transfers, or the file size for
+        single-file transfers).
+        """
         if not paths:
             raise BeamItError("no files to send")
 
@@ -506,11 +518,15 @@ class BeamIt:
         self.wait_for_state(code, "START_TRANSFER")
 
         self._log("step 3/4: receiver ready; sending file data")
+        input_bytes = sum(os.path.getsize(p) for p, _ in pairs)
         if len(pairs) == 1:
             local, arc = pairs[0]
             self._stream_file(code, local, arc, on_progress, on_progress_detail)
+            uploaded_bytes = os.path.getsize(local)
         else:
-            self._stream_zip(code, pairs, on_progress, on_progress_detail)
+            uploaded_bytes = self._stream_zip(code, pairs, on_progress, on_progress_detail)
+        if on_summary is not None:
+            on_summary(input_bytes, uploaded_bytes)
         self._log("step 4/4: file data sent; stopping transfer")
         self.stop(code)
         self._log("transfer stopped")

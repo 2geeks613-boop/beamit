@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 from .client import BeamIt, BeamItError, get_manifest
 
@@ -61,14 +62,32 @@ def _cmd_send(args: argparse.Namespace) -> int:
         print(f"code: {code}", flush=True)
         print("waiting for receiver...", flush=True)
 
+    summary: dict[str, int] = {"input": 0, "uploaded": 0}
+
+    def record_summary(input_bytes: int, uploaded_bytes: int) -> None:
+        summary["input"] = input_bytes
+        summary["uploaded"] = uploaded_bytes
+
+    started = time.monotonic()
     code = b.send(
         args.files,
         on_code=announce,
         on_progress_detail=_progress_detail if not quiet else None,
+        on_summary=record_summary,
     )
+    elapsed = time.monotonic() - started
     if not quiet:
         print()
     if not args.script:
+        print(
+            f"sent {_format_bytes(summary['uploaded'])} in "
+            f"{elapsed:.1f}s (successfully)"
+        )
+        if summary["input"] != summary["uploaded"]:
+            print(
+                f"compressed {_format_bytes(summary['input'])} to "
+                f"{_format_bytes(summary['uploaded'])}"
+            )
         print(f"done: {code}")
     return 0
 
@@ -152,6 +171,9 @@ def main(argv: list[str] | None = None) -> int:
     except BeamItError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":
