@@ -28,6 +28,10 @@ from .websocket import WebSocket, WebSocketError
 
 ProgressCallback = Callable[[float], None]
 
+# JustBeamIt's browser client uploads in 10 MiB chunks (Cloudflare rejects
+# larger request bodies). We match that exactly.
+CHUNK_SIZE = 10 * 1024 * 1024
+
 
 class BeamItError(RuntimeError):
     """Raised when the API returns an unexpected response."""
@@ -287,51 +291,65 @@ class BeamIt:
     ) -> None:
         size = os.path.getsize(path)
         self._log(f"uploading {label} ({size} bytes)")
-        with open(path, "rb") as fh:
-            body = fh.read()
 
         url = f"{API_BASE}/transfer/{code}/transfer"
-        headers = {
-            "Origin": ORIGIN,
-            "Referer": REFERER,
-            "User-Agent": USER_AGENT,
-            "Accept": "*/*",
-            "Accept-Language": "en-GB,en;q=0.9",
-            "Content-Type": "application/octet-stream",
-            "Content-Length": str(len(body)),
-        }
-        req = urllib.request.Request(url, data=body, method="PATCH", headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=WAIT_TIMEOUT) as resp:
-                raw = resp.read()
-            self._log(f"upload complete ({label}): {raw[:200]!r}")
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")
-            raise BeamItError(
-                f"PATCH /transfer/{code}/transfer ({label}) -> HTTP {exc.code}: {detail}"
-            ) from exc
-        except (BrokenPipeError, ConnectionResetError) as exc:
-            raise BeamItError(
-                f"PATCH /transfer/{code}/transfer ({label}) -> connection closed "
-                f"mid-upload ({len(body)} bytes): {exc}"
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise BeamItError(
-                f"PATCH /transfer/{code}/transfer ({label}) -> {exc.reason}"
-            ) from exc
+        sent = 0
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                headers = {
+                    "Origin": ORIGIN,
+                    "Referer": REFERER,
+                    "User-Agent": USER_AGENT,
+                    "Accept": "*/*",
+                    "Accept-Language": "en-GB,en;q=0.9",
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(len(chunk)),
+                }
+                req = urllib.request.Request(
+                    url, data=chunk, method="PATCH", headers=headers
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=WAIT_TIMEOUT) as resp:
+                        raw = resp.read()
+                except urllib.error.HTTPError as exc:
+                    detail = exc.read().decode("utf-8", "replace")
+                    raise BeamItError(
+                        f"PATCH /transfer/{code}/transfer ({label}) -> "
+                        f"HTTP {exc.code}: {detail}"
+                    ) from exc
+                except (BrokenPipeError, ConnectionResetError) as exc:
+                    raise BeamItError(
+                        f"PATCH /transfer/{code}/transfer ({label}) -> connection "
+                        f"closed mid-upload (sent {sent}/{size} bytes): {exc}"
+                    ) from exc
+                except urllib.error.URLError as exc:
+                    raise BeamItError(
+                        f"PATCH /transfer/{code}/transfer ({label}) -> {exc.reason}"
+                    ) from exc
 
-        if not raw:
-            raise BeamItError(f"unexpected /transfer response ({label}): empty body")
-        try:
-            result = json.loads(raw).get("data")
-        except json.JSONDecodeError as exc:
-            raise BeamItError(
-                f"unexpected /transfer response ({label}): {raw[:200]!r}"
-            ) from exc
-        if result != "ok":
-            raise BeamItError(
-                f"unexpected /transfer response ({label}): {result!r}"
-            )
+                if not raw:
+                    raise BeamItError(
+                        f"unexpected /transfer response ({label}): empty body"
+                    )
+                try:
+                    result = json.loads(raw).get("data")
+                except json.JSONDecodeError as exc:
+                    raise BeamItError(
+                        f"unexpected /transfer response ({label}): {raw[:200]!r}"
+                    ) from exc
+                if result != "ok":
+                    raise BeamItError(
+                        f"unexpected /transfer response ({label}): {result!r}"
+                    )
+
+                sent += len(chunk)
+                self._log(f"  chunk sent: {sent}/{size} bytes")
+                if on_progress is not None:
+                    on_progress(100.0 * sent / size)
+
         if on_progress is not None:
             on_progress(100.0)
         self._log(f"finished {label}")
