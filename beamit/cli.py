@@ -77,17 +77,22 @@ def _cmd_send(args: argparse.Namespace) -> int:
     )
     elapsed = time.monotonic() - started
     if not quiet:
-        print()
+        # Clear the in-place progress line before printing the summary.
+        print("\r\033[K", end="", file=sys.stderr, flush=True)
     if not args.script:
         parts: list[str] = []
-        if summary["input"] != summary["uploaded"]:
+        if summary["uploaded"] < summary["input"]:
             parts.append(
                 f"compressed {_format_bytes(summary['input'])} to "
                 f"{_format_bytes(summary['uploaded'])}"
             )
+        elif summary["uploaded"] > summary["input"]:
+            parts.append(
+                f"zipped {_format_bytes(summary['input'])} to "
+                f"{_format_bytes(summary['uploaded'])}"
+            )
         parts.append(
-            f"sent {_format_bytes(summary['uploaded'])} in "
-            f"{elapsed:.1f}s (successfully)"
+            f"sent {_format_bytes(summary['uploaded'])} in {elapsed:.1f}s"
         )
         print(", ".join(parts))
         print(f"done: {code}")
