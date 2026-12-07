@@ -12,9 +12,25 @@ Public API:
     b.receive(code, "downloads")
 """
 
-from .client import BeamIt, BeamItError, FileEntry, get_manifest
+from .client import (
+    BeamIt,
+    BeamItError,
+    FileEntry,
+    ProgressCallback,
+    ProgressDetailCallback,
+    get_manifest,
+)
 from .cli import main
 
 __version__ = "0.1.0"
 
-__all__ = ["BeamIt", "BeamItError", "FileEntry", "get_manifest", "main", "__version__"]
+__all__ = [
+    "BeamIt",
+    "BeamItError",
+    "FileEntry",
+    "ProgressCallback",
+    "ProgressDetailCallback",
+    "get_manifest",
+    "main",
+    "__version__",
+]

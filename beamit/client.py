@@ -27,6 +27,7 @@ from .constants import (
 from .websocket import WebSocket, WebSocketError
 
 ProgressCallback = Callable[[float], None]
+ProgressDetailCallback = Callable[[float, int, int, float | None], None]
 
 # JustBeamIt's browser client uploads in 10 MiB chunks (Cloudflare rejects
 # larger request bodies). We match that exactly.
@@ -288,12 +289,14 @@ class BeamIt:
         path: str,
         label: str,
         on_progress: ProgressCallback | None = None,
+        on_progress_detail: ProgressDetailCallback | None = None,
     ) -> None:
         size = os.path.getsize(path)
         self._log(f"uploading {label} ({size} bytes)")
 
         url = f"{API_BASE}/transfer/{code}/transfer"
         sent = 0
+        started = time.monotonic()
         with open(path, "rb") as fh:
             while True:
                 chunk = fh.read(CHUNK_SIZE)
@@ -351,11 +354,22 @@ class BeamIt:
 
                 sent += len(chunk)
                 self._log(f"  chunk sent: {sent}/{size} bytes")
+                pct = 100.0 * sent / size
+                eta: float | None = None
+                elapsed = time.monotonic() - started
+                if sent > 0 and elapsed > 0 and sent < size:
+                    rate = sent / elapsed
+                    if rate > 0:
+                        eta = (size - sent) / rate
                 if on_progress is not None:
-                    on_progress(100.0 * sent / size)
+                    on_progress(pct)
+                if on_progress_detail is not None:
+                    on_progress_detail(pct, sent, size, eta)
 
         if on_progress is not None:
             on_progress(100.0)
+        if on_progress_detail is not None:
+            on_progress_detail(100.0, size, size, 0.0)
         self._log(f"finished {label}")
 
     def stop(self, code: str) -> None:
@@ -370,6 +384,7 @@ class BeamIt:
         *,
         on_code: Callable[[str], None] | None = None,
         on_progress: ProgressCallback | None = None,
+        on_progress_detail: ProgressDetailCallback | None = None,
     ) -> str:
         """Run the full sender flow for the given local files. Returns the code."""
         if not paths:
@@ -405,10 +420,16 @@ class BeamIt:
             self._log("step 4/4: receiver ready; sending file data")
             if len(pairs) == 1:
                 local, arc = pairs[0]
-                self._stream_file(code, local, arc, on_progress)
+                self._stream_file(code, local, arc, on_progress, on_progress_detail)
             else:
                 assert zip_path is not None
-                self._stream_file(code, zip_path, f"zip ({len(pairs)} files)", on_progress)
+                self._stream_file(
+                    code,
+                    zip_path,
+                    f"zip ({len(pairs)} files)",
+                    on_progress,
+                    on_progress_detail,
+                )
             self._log("file data sent; stopping transfer")
             self.stop(code)
             self._log("transfer stopped")

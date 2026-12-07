@@ -8,8 +8,30 @@ import sys
 from .client import BeamIt, BeamItError, get_manifest
 
 
+def _format_eta(eta: float | None) -> str:
+    if eta is None:
+        return "--:--"
+    secs = int(round(eta))
+    if secs < 0:
+        secs = 0
+    mins, secs = divmod(secs, 60)
+    hours, mins = divmod(mins, 60)
+    if hours:
+        return f"{hours:d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
 def _progress(pct: float) -> None:
     print(f"\r{pct:5.1f}%", end="", file=sys.stderr, flush=True)
+
+
+def _progress_detail(pct: float, sent: int, total: int, eta: float | None) -> None:
+    print(
+        f"\r{pct:5.1f}%  {sent}/{total} bytes  eta {_format_eta(eta)}",
+        end="",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def _cmd_send(args: argparse.Namespace) -> int:
@@ -22,7 +44,7 @@ def _cmd_send(args: argparse.Namespace) -> int:
     code = b.send(
         args.files,
         on_code=announce,
-        on_progress=_progress if not args.quiet else None,
+        on_progress_detail=_progress_detail if not args.quiet else None,
     )
     if not args.quiet:
         print()
