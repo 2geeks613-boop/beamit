@@ -197,11 +197,18 @@ class _ChunkedSink(io.RawIOBase):
         return len(mv)
 
     def flush(self) -> None:
-        # Emit any remaining partial chunk. Called once by zipfile at close.
-        if self._buf:
-            chunk = bytes(self._buf)
-            self._buf.clear()
-            self._on_chunk(chunk)
+        # No-op: zipfile calls flush() between entries and before writing the
+        # central directory. Emitting here would truncate the archive. The
+        # trailing partial chunk is emitted in close() instead.
+        pass
+
+    def close(self) -> None:
+        if not self.closed:
+            if self._buf:
+                chunk = bytes(self._buf)
+                self._buf.clear()
+                self._on_chunk(chunk)
+            super().close()
 
 
 def _filename_from_disposition(cdisp: str, fallback: str) -> str:
@@ -448,7 +455,7 @@ class BeamIt:
                 kind = "store" if method == zipfile.ZIP_STORED else "deflate"
                 self._log(f"zipping {i}/{total}: {arcname} ({size} bytes, {kind})")
                 zf.write(path, arcname=arcname, compress_type=method)
-        # zipfile closes the sink, which flushes any trailing partial chunk.
+        # zipfile closes the sink, which emits any trailing partial chunk.
         self._log(f"finished {label}: {sent} bytes uploaded")
 
         if on_progress is not None:
