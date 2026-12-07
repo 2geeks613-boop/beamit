@@ -188,13 +188,11 @@ class _ChunkedSink(io.RawIOBase):
         if self.closed:
             raise ValueError("write to closed sink")
         mv = memoryview(b)
-        _log(f"_ChunkedSink.write({len(mv)} bytes), buf={len(self._buf)}")
         self._buf.extend(mv)
         self.total_written += len(mv)
         while len(self._buf) >= self._chunk_size:
             chunk = bytes(self._buf[: self._chunk_size])
             del self._buf[: self._chunk_size]
-            _log(f"_ChunkedSink emitting {len(chunk)}-byte chunk")
             self._on_chunk(chunk)
         return len(mv)
 
@@ -206,7 +204,6 @@ class _ChunkedSink(io.RawIOBase):
 
     def close(self) -> None:
         if not self.closed:
-            _log(f"_ChunkedSink.close(), trailing buf={len(self._buf)}")
             if self._buf:
                 chunk = bytes(self._buf)
                 self._buf.clear()
