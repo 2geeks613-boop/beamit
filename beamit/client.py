@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import io
 import json
 import mimetypes
@@ -57,10 +56,6 @@ class BeamItError(RuntimeError):
 
 def _log(msg: str) -> None:
     print(f"[beamit] {msg}", file=sys.stderr, flush=True)
-
-
-def _progress(pct: float) -> None:
-    print(f"\r{pct:5.1f}%", end="", file=sys.stderr, flush=True)
 
 
 @dataclass
@@ -655,95 +650,3 @@ class BeamIt:
         if on_progress is not None:
             on_progress(100.0)
         return [out_path]
-
-
-def _cmd_send(args: argparse.Namespace) -> int:
-    b = BeamIt(verbose=args.verbose)
-
-    def announce(code: str) -> None:
-        print(f"code: {code}", flush=True)
-        print("waiting for receiver...", flush=True)
-
-    code = b.send(
-        args.files,
-        on_code=announce,
-        on_progress=_progress if not args.quiet else None,
-    )
-    if not args.quiet:
-        print()
-    print(f"done: {code}")
-    return 0
-
-
-def _cmd_receive(args: argparse.Namespace) -> int:
-    b = BeamIt(verbose=args.verbose)
-    saved = b.receive(
-        args.code,
-        args.dest,
-        raw=args.raw,
-        wait=args.wait,
-        on_progress=_progress if not args.quiet else None,
-    )
-    if not args.quiet:
-        print()
-    for path in saved:
-        print(path)
-    return 0
-
-
-def _cmd_info(args: argparse.Namespace) -> int:
-    manifest = get_manifest(args.code)
-    status = manifest.get("status")
-    files = manifest.get("files") or []
-    print(f"status: {status}")
-    print(f"files:  {len(files)}")
-    for f in files:
-        print(f"  {f.get('name')} ({f.get('size')} bytes, {f.get('type')})")
-    return 0
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="beamit",
-        description="Send and receive files via JustBeamIt (v0 API).",
-    )
-    parser.add_argument("--version", action="version", version="beamit 0.1.0")
-    parser.add_argument("-v", "--verbose", action="store_true", help="verbose logging")
-    parser.add_argument("-q", "--quiet", action="store_true", help="suppress progress")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    p_send = sub.add_parser("send", help="send one or more files")
-    p_send.add_argument("files", nargs="+", help="local file paths")
-    p_send.set_defaults(func=_cmd_send)
-
-    p_recv = sub.add_parser("receive", help="receive a transfer by code")
-    p_recv.add_argument("code", help="6-character transfer code")
-    p_recv.add_argument("-d", "--dest", default=".", help="destination directory")
-    p_recv.add_argument(
-        "--raw",
-        action="store_true",
-        help="save the downloaded bytes verbatim (no unzip) for inspection",
-    )
-    p_recv.add_argument(
-        "--no-wait",
-        dest="wait",
-        action="store_false",
-        help="do not poll the manifest; call /start immediately",
-    )
-    p_recv.set_defaults(wait=True)
-    p_recv.set_defaults(func=_cmd_receive)
-
-    p_info = sub.add_parser("info", help="show a transfer's manifest")
-    p_info.add_argument("code", help="6-character transfer code")
-    p_info.set_defaults(func=_cmd_info)
-
-    args = parser.parse_args(argv)
-    try:
-        return args.func(args)
-    except BeamItError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

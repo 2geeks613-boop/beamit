@@ -6,6 +6,7 @@ import argparse
 import sys
 import time
 
+from . import __version__
 from .client import BeamIt, BeamItError, get_manifest
 
 
@@ -133,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="beamit",
         description="Send and receive files via JustBeamIt (v0 API).",
     )
-    parser.add_argument("--version", action="version", version="beamit 0.1.0")
+    parser.add_argument("--version", action="version", version=f"beamit {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true", help="verbose logging")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress progress")
     parser.add_argument(

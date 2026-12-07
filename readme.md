@@ -29,11 +29,13 @@ their structure):
 $ beamit send file.zip
 code: abc123
 waiting for receiver...
+sent 12.3 MB in 4.5s
 done: abc123
 
 $ beamit send my-folder/
 code: abc123
 waiting for receiver...
+compressed 209.7 MB to 204.2 kB, sent 204.2 kB in 3.1s
 done: abc123
 ```
 
