@@ -188,11 +188,13 @@ class _ChunkedSink(io.RawIOBase):
         if self.closed:
             raise ValueError("write to closed sink")
         mv = memoryview(b)
+        _log(f"_ChunkedSink.write({len(mv)} bytes), buf={len(self._buf)}")
         self._buf.extend(mv)
         self.total_written += len(mv)
         while len(self._buf) >= self._chunk_size:
             chunk = bytes(self._buf[: self._chunk_size])
             del self._buf[: self._chunk_size]
+            _log(f"_ChunkedSink emitting {len(chunk)}-byte chunk")
             self._on_chunk(chunk)
         return len(mv)
 
@@ -204,6 +206,7 @@ class _ChunkedSink(io.RawIOBase):
 
     def close(self) -> None:
         if not self.closed:
+            _log(f"_ChunkedSink.close(), trailing buf={len(self._buf)}")
             if self._buf:
                 chunk = bytes(self._buf)
                 self._buf.clear()
@@ -455,7 +458,9 @@ class BeamIt:
                 kind = "store" if method == zipfile.ZIP_STORED else "deflate"
                 self._log(f"zipping {i}/{total}: {arcname} ({size} bytes, {kind})")
                 zf.write(path, arcname=arcname, compress_type=method)
-        # zipfile closes the sink, which emits any trailing partial chunk.
+        # zipfile does NOT close the underlying file object, so emit the
+        # trailing partial chunk ourselves.
+        sink.close()
         self._log(f"finished {label}: {sent} bytes uploaded")
 
         if on_progress is not None:
