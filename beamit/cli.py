@@ -79,15 +79,17 @@ def _cmd_send(args: argparse.Namespace) -> int:
     if not quiet:
         print()
     if not args.script:
-        print(
-            f"sent {_format_bytes(summary['uploaded'])} in "
-            f"{elapsed:.1f}s (successfully)"
-        )
+        parts: list[str] = []
         if summary["input"] != summary["uploaded"]:
-            print(
+            parts.append(
                 f"compressed {_format_bytes(summary['input'])} to "
                 f"{_format_bytes(summary['uploaded'])}"
             )
+        parts.append(
+            f"sent {_format_bytes(summary['uploaded'])} in "
+            f"{elapsed:.1f}s (successfully)"
+        )
+        print(", ".join(parts))
         print(f"done: {code}")
     return 0
 
