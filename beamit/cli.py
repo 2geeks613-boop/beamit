@@ -5,7 +5,11 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .client import BeamIt, BeamItError, _progress, get_manifest
+from .client import BeamIt, BeamItError, get_manifest
+
+
+def _progress(pct: float) -> None:
+    print(f"\r{pct:5.1f}%", end="", file=sys.stderr, flush=True)
 
 
 def _cmd_send(args: argparse.Namespace) -> int:
