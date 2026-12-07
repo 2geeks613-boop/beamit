@@ -307,6 +307,10 @@ class BeamIt:
                     "Accept-Language": "en-GB,en;q=0.9",
                     "Content-Type": "application/octet-stream",
                     "Content-Length": str(len(chunk)),
+                    # Force a fresh TCP connection per chunk. Cloudflare (or
+                    # the origin) appears to cap total bytes per connection at
+                    # ~200 MiB, which kills long uploads that reuse keep-alive.
+                    "Connection": "close",
                 }
                 req = urllib.request.Request(
                     url, data=chunk, method="PATCH", headers=headers
