@@ -9,7 +9,7 @@ description = "Client for the JustBeamIt v0 transfer API"
 readme = "readme.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-authors = [{ name = "2geeks613-boop", email = "2geeks613-boop@users.noreply.github.com" }]
+authors = [{ name = "Shmuel Weisfish", email = "yst.mtools@gmail.com" }]
 keywords = ["justbeamit", "file-transfer", "p2p", "cli"]
 classifiers = [
     "Programming Language :: Python :: 3",
