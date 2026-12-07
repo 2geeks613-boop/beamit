@@ -8,7 +8,6 @@ import json
 import mimetypes
 import os
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -165,42 +164,44 @@ def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
     return pairs
 
 
-def _build_zip(pairs: list[tuple[str, str]]) -> str:
-    """Build a ZIP of all files on disk and return its temp path.
+class _ChunkedSink(io.RawIOBase):
+    """A write-only sink that emits fixed-size chunks to a callback.
 
-    `pairs` is a list of (local_path, arcname) tuples, as returned by
-    `_expand_paths`. The arcname is used verbatim as the ZIP entry name so
-    that folder structure is preserved.
+    `zipfile` writes into this as if it were a file. We buffer the bytes and
+    hand out exactly `chunk_size` blocks via `on_chunk`. Because `write()`
+    blocks until a full chunk is available, zipping is naturally throttled
+    to the speed of the consumer (the uploader), so compression and network
+    transfer overlap instead of running back-to-back.
     """
-    fd, zip_path = tempfile.mkstemp(prefix="beamit-", suffix=".zip")
-    os.close(fd)
-    try:
-        total = len(pairs)
-        total_bytes = sum(os.path.getsize(p) for p, _ in pairs)
-        done_bytes = 0
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            for i, (path, arcname) in enumerate(pairs, 1):
-                size = os.path.getsize(path)
-                method = _compression_for(path)
-                label = "store" if method == zipfile.ZIP_STORED else "deflate"
-                _log(
-                    f"zipping {i}/{total}: {arcname} "
-                    f"({size} bytes, {label})"
-                )
-                zf.write(path, arcname=arcname, compress_type=method)
-                done_bytes += size
-                if total_bytes:
-                    pct = 100.0 * done_bytes / total_bytes
-                    _log(f"  zip progress: {pct:.1f}%")
-        zip_size = os.path.getsize(zip_path)
-        _log(f"zip built: {zip_size} bytes at {zip_path}")
-        return zip_path
-    except BaseException:
-        try:
-            os.unlink(zip_path)
-        except OSError:
-            pass
-        raise
+
+    def __init__(self, chunk_size: int, on_chunk: Callable[[bytes], None]) -> None:
+        super().__init__()
+        self._chunk_size = chunk_size
+        self._on_chunk = on_chunk
+        self._buf = bytearray()
+        self.total_written = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b) -> int:  # type: ignore[override]
+        if self.closed:
+            raise ValueError("write to closed sink")
+        mv = memoryview(b)
+        self._buf.extend(mv)
+        self.total_written += len(mv)
+        while len(self._buf) >= self._chunk_size:
+            chunk = bytes(self._buf[: self._chunk_size])
+            del self._buf[: self._chunk_size]
+            self._on_chunk(chunk)
+        return len(mv)
+
+    def flush(self) -> None:
+        # Emit any remaining partial chunk. Called once by zipfile at close.
+        if self._buf:
+            chunk = bytes(self._buf)
+            self._buf.clear()
+            self._on_chunk(chunk)
 
 
 def _filename_from_disposition(cdisp: str, fallback: str) -> str:
@@ -312,6 +313,57 @@ class BeamIt:
         if result != "ok":
             raise BeamItError(f"unexpected /sync response: {result!r}")
 
+    def _upload_chunk(self, code: str, chunk: bytes, label: str, sent: int, size: int) -> None:
+        """PATCH a single chunk of bytes to /transfer."""
+        url = f"{API_BASE}/transfer/{code}/transfer"
+        headers = {
+            "Origin": ORIGIN,
+            "Referer": REFERER,
+            "User-Agent": USER_AGENT,
+            "Accept": "*/*",
+            "Accept-Language": "en-GB,en;q=0.9",
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(chunk)),
+            # Force a fresh TCP connection per chunk. Cloudflare (or the
+            # origin) appears to cap total bytes per connection at ~200 MiB,
+            # which kills long uploads that reuse keep-alive.
+            "Connection": "close",
+        }
+        req = urllib.request.Request(url, data=chunk, method="PATCH", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=WAIT_TIMEOUT) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")
+            raise BeamItError(
+                f"PATCH /transfer/{code}/transfer ({label}) -> "
+                f"HTTP {exc.code}: {detail}"
+            ) from exc
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise BeamItError(
+                f"PATCH /transfer/{code}/transfer ({label}) -> connection "
+                f"closed mid-upload (sent {sent}/{size} bytes): {exc}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise BeamItError(
+                f"PATCH /transfer/{code}/transfer ({label}) -> {exc.reason}"
+            ) from exc
+
+        if not raw:
+            raise BeamItError(
+                f"unexpected /transfer response ({label}): empty body"
+            )
+        try:
+            result = json.loads(raw).get("data")
+        except json.JSONDecodeError as exc:
+            raise BeamItError(
+                f"unexpected /transfer response ({label}): {raw[:200]!r}"
+            ) from exc
+        if result != "ok":
+            raise BeamItError(
+                f"unexpected /transfer response ({label}): {result!r}"
+            )
+
     def _stream_file(
         self,
         code: str,
@@ -323,7 +375,6 @@ class BeamIt:
         size = os.path.getsize(path)
         self._log(f"uploading {label} ({size} bytes)")
 
-        url = f"{API_BASE}/transfer/{code}/transfer"
         sent = 0
         started = time.monotonic()
         with open(path, "rb") as fh:
@@ -331,56 +382,7 @@ class BeamIt:
                 chunk = fh.read(CHUNK_SIZE)
                 if not chunk:
                     break
-                headers = {
-                    "Origin": ORIGIN,
-                    "Referer": REFERER,
-                    "User-Agent": USER_AGENT,
-                    "Accept": "*/*",
-                    "Accept-Language": "en-GB,en;q=0.9",
-                    "Content-Type": "application/octet-stream",
-                    "Content-Length": str(len(chunk)),
-                    # Force a fresh TCP connection per chunk. Cloudflare (or
-                    # the origin) appears to cap total bytes per connection at
-                    # ~200 MiB, which kills long uploads that reuse keep-alive.
-                    "Connection": "close",
-                }
-                req = urllib.request.Request(
-                    url, data=chunk, method="PATCH", headers=headers
-                )
-                try:
-                    with urllib.request.urlopen(req, timeout=WAIT_TIMEOUT) as resp:
-                        raw = resp.read()
-                except urllib.error.HTTPError as exc:
-                    detail = exc.read().decode("utf-8", "replace")
-                    raise BeamItError(
-                        f"PATCH /transfer/{code}/transfer ({label}) -> "
-                        f"HTTP {exc.code}: {detail}"
-                    ) from exc
-                except (BrokenPipeError, ConnectionResetError) as exc:
-                    raise BeamItError(
-                        f"PATCH /transfer/{code}/transfer ({label}) -> connection "
-                        f"closed mid-upload (sent {sent}/{size} bytes): {exc}"
-                    ) from exc
-                except urllib.error.URLError as exc:
-                    raise BeamItError(
-                        f"PATCH /transfer/{code}/transfer ({label}) -> {exc.reason}"
-                    ) from exc
-
-                if not raw:
-                    raise BeamItError(
-                        f"unexpected /transfer response ({label}): empty body"
-                    )
-                try:
-                    result = json.loads(raw).get("data")
-                except json.JSONDecodeError as exc:
-                    raise BeamItError(
-                        f"unexpected /transfer response ({label}): {raw[:200]!r}"
-                    ) from exc
-                if result != "ok":
-                    raise BeamItError(
-                        f"unexpected /transfer response ({label}): {result!r}"
-                    )
-
+                self._upload_chunk(code, chunk, label, sent, size)
                 sent += len(chunk)
                 self._log(f"  chunk sent: {sent}/{size} bytes")
                 pct = 100.0 * sent / size
@@ -400,6 +402,59 @@ class BeamIt:
         if on_progress_detail is not None:
             on_progress_detail(100.0, size, size, 0.0)
         self._log(f"finished {label}")
+
+    def _stream_zip(
+        self,
+        code: str,
+        pairs: list[tuple[str, str]],
+        on_progress: ProgressCallback | None = None,
+        on_progress_detail: ProgressDetailCallback | None = None,
+    ) -> None:
+        """Zip `pairs` and upload the archive as it is produced.
+
+        Compression and upload overlap: `zipfile` writes into a `_ChunkedSink`
+        which blocks until each 10 MiB chunk has been PATCHed to the server.
+        Progress is reported against the sum of the input file sizes, which is
+        a close (usually slight over-) estimate of the final ZIP size.
+        """
+        label = f"zip ({len(pairs)} files)"
+        est_total = sum(os.path.getsize(p) for p, _ in pairs) or 1
+        sent = 0
+        started = time.monotonic()
+
+        def on_chunk(chunk: bytes) -> None:
+            nonlocal sent
+            self._upload_chunk(code, chunk, label, sent, est_total)
+            sent += len(chunk)
+            self._log(f"  chunk sent: {sent} bytes (est total {est_total})")
+            pct = min(100.0, 100.0 * sent / est_total)
+            eta: float | None = None
+            elapsed = time.monotonic() - started
+            if sent > 0 and elapsed > 0 and sent < est_total:
+                rate = sent / elapsed
+                if rate > 0:
+                    eta = (est_total - sent) / rate
+            if on_progress is not None:
+                on_progress(pct)
+            if on_progress_detail is not None:
+                on_progress_detail(pct, sent, est_total, eta)
+
+        sink = _ChunkedSink(CHUNK_SIZE, on_chunk)
+        total = len(pairs)
+        with zipfile.ZipFile(sink, "w") as zf:
+            for i, (path, arcname) in enumerate(pairs, 1):
+                size = os.path.getsize(path)
+                method = _compression_for(path)
+                kind = "store" if method == zipfile.ZIP_STORED else "deflate"
+                self._log(f"zipping {i}/{total}: {arcname} ({size} bytes, {kind})")
+                zf.write(path, arcname=arcname, compress_type=method)
+        # zipfile closes the sink, which flushes any trailing partial chunk.
+        self._log(f"finished {label}: {sent} bytes uploaded")
+
+        if on_progress is not None:
+            on_progress(100.0)
+        if on_progress_detail is not None:
+            on_progress_detail(100.0, sent, sent, 0.0)
 
     def stop(self, code: str) -> None:
         self._log(f"PATCH /transfer/{code}/stop")
@@ -428,47 +483,29 @@ class BeamIt:
         for e in entries:
             self._log(f"  manifest entry: {e.path} ({e.size} bytes, {e.type})")
 
-        zip_path: str | None = None
-        try:
-            self._log("step 1/4: creating transfer")
-            code = self.create()
-            self._log(f"transfer created: {code}")
-            if on_code is not None:
-                on_code(code)
+        self._log("step 1/4: creating transfer")
+        code = self.create()
+        self._log(f"transfer created: {code}")
+        if on_code is not None:
+            on_code(code)
 
-            if len(pairs) > 1:
-                self._log("step 2/4: building zip")
-                zip_path = _build_zip(pairs)
-            self._log("step 3/4: waiting for receiver to sync (SYNC_TRANSFER)")
-            self.wait_for_state(code, "SYNC_TRANSFER")
-            self._log("receiver synced; sending manifest")
-            self.send_manifest(code, entries)
-            self._log("manifest sent; waiting for receiver to start (START_TRANSFER)")
-            self.wait_for_state(code, "START_TRANSFER")
+        self._log("step 2/4: waiting for receiver to sync (SYNC_TRANSFER)")
+        self.wait_for_state(code, "SYNC_TRANSFER")
+        self._log("receiver synced; sending manifest")
+        self.send_manifest(code, entries)
+        self._log("manifest sent; waiting for receiver to start (START_TRANSFER)")
+        self.wait_for_state(code, "START_TRANSFER")
 
-            self._log("step 4/4: receiver ready; sending file data")
-            if len(pairs) == 1:
-                local, arc = pairs[0]
-                self._stream_file(code, local, arc, on_progress, on_progress_detail)
-            else:
-                assert zip_path is not None
-                self._stream_file(
-                    code,
-                    zip_path,
-                    f"zip ({len(pairs)} files)",
-                    on_progress,
-                    on_progress_detail,
-                )
-            self._log("file data sent; stopping transfer")
-            self.stop(code)
-            self._log("transfer stopped")
-            return code
-        finally:
-            if zip_path is not None:
-                try:
-                    os.unlink(zip_path)
-                except OSError:
-                    pass
+        self._log("step 3/4: receiver ready; sending file data")
+        if len(pairs) == 1:
+            local, arc = pairs[0]
+            self._stream_file(code, local, arc, on_progress, on_progress_detail)
+        else:
+            self._stream_zip(code, pairs, on_progress, on_progress_detail)
+        self._log("step 4/4: file data sent; stopping transfer")
+        self.stop(code)
+        self._log("transfer stopped")
+        return code
 
     # -- receiver ----------------------------------------------------------
 
