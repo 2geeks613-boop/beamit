@@ -9,14 +9,15 @@ from .client import BeamIt, BeamItError, get_manifest
 
 
 def _format_bytes(n: int) -> str:
-    units = ("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+    # Decimal (SI) units, matching what the JustBeamIt browser UI shows.
+    units = ("B", "kB", "MB", "GB", "TB", "PB")
     value = float(n)
     for unit in units:
-        if value < 1024.0 or unit == units[-1]:
+        if value < 1000.0 or unit == units[-1]:
             if unit == "B":
                 return f"{int(value)} {unit}"
             return f"{value:.1f} {unit}"
-        value /= 1024.0
+        value /= 1000.0
     return f"{int(n)} B"
 
 
@@ -88,7 +89,8 @@ def _cmd_info(args: argparse.Namespace) -> int:
     print(f"status: {status}")
     print(f"files:  {len(files)}")
     for f in files:
-        print(f"  {f.get('name')} ({f.get('size')} bytes, {f.get('type')})")
+        size = f.get("size") or 0
+        print(f"  {f.get('name')} ({_format_bytes(size)}, {f.get('type')})")
     return 0
 
 
