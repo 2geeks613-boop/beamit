@@ -8,6 +8,18 @@ import sys
 from .client import BeamIt, BeamItError, get_manifest
 
 
+def _format_bytes(n: int) -> str:
+    units = ("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+    value = float(n)
+    for unit in units:
+        if value < 1024.0 or unit == units[-1]:
+            if unit == "B":
+                return f"{int(value)} {unit}"
+            return f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{int(n)} B"
+
+
 def _format_eta(eta: float | None) -> str:
     if eta is None:
         return "--:--"
@@ -27,7 +39,8 @@ def _progress(pct: float) -> None:
 
 def _progress_detail(pct: float, sent: int, total: int, eta: float | None) -> None:
     print(
-        f"\r{pct:5.1f}%  {sent}/{total} bytes  eta {_format_eta(eta)}",
+        f"\r{pct:5.1f}%  {_format_bytes(sent)} / {_format_bytes(total)}  "
+        f"eta {_format_eta(eta)}",
         end="",
         file=sys.stderr,
         flush=True,
