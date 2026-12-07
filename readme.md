@@ -15,7 +15,7 @@ pip install beamit
 Or from source:
 
 ```
-git clone https://github.com/YOURNAME/beamit.git
+git clone https://github.com/2geeks613-boop/beamit.git
 cd beamit
 pip install .
 ```
