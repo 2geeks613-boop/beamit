@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import mimetypes
@@ -134,6 +135,9 @@ def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
                     pairs.append((full, arcname))
         else:
             pairs.append((p, os.path.basename(p)))
+    return pairs
+
+
 def _build_zip(pairs: list[tuple[str, str]]) -> str:
     """Build a ZIP of all files on disk and return its temp path.
 
@@ -498,9 +502,12 @@ class BeamIt:
                         continue
                     out_path = os.path.join(dest_dir, *parts)
                     os.makedirs(os.path.dirname(out_path) or dest_dir, exist_ok=True)
-    p_send = sub.add_parser("send", help="send one or more files")
-    p_send.add_argument("files", nargs="+", help="local file paths")
-    p_send.set_defaults(func=_cmd_send)
+                    with zf.open(info) as src, open(out_path, "wb") as dst:
+                        dst.write(src.read())
+                    saved.append(out_path)
+            if on_progress is not None:
+                on_progress(100.0)
+            return saved
 
         safe_name = _filename_from_disposition(cdisp, f"{code}.bin")
         out_path = os.path.join(dest_dir, safe_name)
