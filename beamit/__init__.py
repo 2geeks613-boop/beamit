@@ -21,8 +21,7 @@ from .client import (
     get_manifest,
 )
 from .cli import main
-
-__version__ = "0.1.0"
+from .version import __version__
 
 __all__ = [
     "BeamIt",

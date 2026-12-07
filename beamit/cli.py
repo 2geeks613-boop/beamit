@@ -6,8 +6,8 @@ import argparse
 import sys
 import time
 
-from . import __version__
 from .client import BeamIt, BeamItError, get_manifest
+from .version import __version__
 
 
 def _format_bytes(n: int) -> str:
