@@ -50,32 +50,40 @@ def _progress_detail(pct: float, sent: int, total: int, eta: float | None) -> No
 
 def _cmd_send(args: argparse.Namespace) -> int:
     b = BeamIt(verbose=args.verbose)
+    quiet = args.quiet or args.script
 
     def announce(code: str) -> None:
+        if args.script:
+            # Machine-readable: emit the code immediately so callers can
+            # capture it while the upload continues.
+            print(code, flush=True)
+            return
         print(f"code: {code}", flush=True)
         print("waiting for receiver...", flush=True)
 
     code = b.send(
         args.files,
         on_code=announce,
-        on_progress_detail=_progress_detail if not args.quiet else None,
+        on_progress_detail=_progress_detail if not quiet else None,
     )
-    if not args.quiet:
+    if not quiet:
         print()
-    print(f"done: {code}")
+    if not args.script:
+        print(f"done: {code}")
     return 0
 
 
 def _cmd_receive(args: argparse.Namespace) -> int:
     b = BeamIt(verbose=args.verbose)
+    quiet = args.quiet or args.script
     saved = b.receive(
         args.code,
         args.dest,
         raw=args.raw,
         wait=args.wait,
-        on_progress=_progress if not args.quiet else None,
+        on_progress=_progress if not quiet else None,
     )
-    if not args.quiet:
+    if not quiet:
         print()
     for path in saved:
         print(path)
@@ -102,6 +110,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version="beamit 0.1.0")
     parser.add_argument("-v", "--verbose", action="store_true", help="verbose logging")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress progress")
+    parser.add_argument(
+        "--script",
+        action="store_true",
+        help=(
+            "scripting-friendly output: no progress or chatter, and emit only "
+            "machine-readable values on stdout (the transfer code for 'send', "
+            "the saved paths for 'receive')"
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_send = sub.add_parser("send", help="send one or more files")
