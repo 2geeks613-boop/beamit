@@ -33,6 +33,24 @@ ProgressDetailCallback = Callable[[float, int, int, float | None], None]
 # larger request bodies). We match that exactly.
 CHUNK_SIZE = 10 * 1024 * 1024
 
+# File extensions that are already compressed; deflating them wastes CPU for
+# no size benefit. The browser client does the same (STORE for these).
+_INCOMPRESSIBLE_EXTS = frozenset(
+    {
+        ".7z", ".avi", ".bz2", ".docx", ".flac", ".gif", ".gz", ".heic",
+        ".jpeg", ".jpg", ".m4a", ".m4v", ".mkv", ".mov", ".mp3", ".mp4",
+        ".odp", ".ods", ".odt", ".ogg", ".opus", ".png", ".pptx", ".rar",
+        ".webm", ".webp", ".xlsx", ".xz", ".zip",
+    }
+)
+
+
+def _compression_for(path: str) -> int:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in _INCOMPRESSIBLE_EXTS:
+        return zipfile.ZIP_STORED
+    return zipfile.ZIP_DEFLATED
+
 
 class BeamItError(RuntimeError):
     """Raised when the API returns an unexpected response."""
@@ -158,11 +176,22 @@ def _build_zip(pairs: list[tuple[str, str]]) -> str:
     os.close(fd)
     try:
         total = len(pairs)
-        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        total_bytes = sum(os.path.getsize(p) for p, _ in pairs)
+        done_bytes = 0
+        with zipfile.ZipFile(zip_path, "w") as zf:
             for i, (path, arcname) in enumerate(pairs, 1):
                 size = os.path.getsize(path)
-                _log(f"zipping {i}/{total}: {arcname} ({size} bytes)")
-                zf.write(path, arcname=arcname)
+                method = _compression_for(path)
+                label = "store" if method == zipfile.ZIP_STORED else "deflate"
+                _log(
+                    f"zipping {i}/{total}: {arcname} "
+                    f"({size} bytes, {label})"
+                )
+                zf.write(path, arcname=arcname, compress_type=method)
+                done_bytes += size
+                if total_bytes:
+                    pct = 100.0 * done_bytes / total_bytes
+                    _log(f"  zip progress: {pct:.1f}%")
         zip_size = os.path.getsize(zip_path)
         _log(f"zip built: {zip_size} bytes at {zip_path}")
         return zip_path
