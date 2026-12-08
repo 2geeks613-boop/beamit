@@ -118,8 +118,13 @@ print(saved)
 ## Protocol notes
 
 The v0 API is undocumented, so this client was built by watching what the
-browser does. Here are the bits that aren't obvious, in case you're curious or
-you want to fix something:
+browser does. There's a machine-readable description of every endpoint in
+[`openapi.yaml`](openapi.yaml) — load it into Swagger Editor, Postman, or
+`openapi-generator` if you want to poke at the API yourself or port this to
+another language.
+
+Here are the bits that aren't obvious, in case you're curious or you want to
+fix something:
 
 - **Cloudflare blocks the default urllib User-Agent** (error 1010). We send a
   browser UA.
@@ -139,6 +144,28 @@ you want to fix something:
   re-encode to recover the original name.
 - **Race**: if the sender calls `/stop` before the receiver calls `/start`,
   `/start` returns the website HTML. `receive()` polls first by default.
+
+### Replicating this yourself
+
+If you want to build your own client (or just understand how this one was
+made), the process was:
+
+1. Open justbeamit.com in a browser with DevTools open, on the Network tab,
+   with "Preserve log" ticked.
+2. Do a real transfer — send a small file, then a large one, then several
+   files, then a folder. Save each session as a `.har` file (right-click the
+   request list → "Save all as HAR with content").
+3. Read through the requests in order. The interesting ones are `POST
+   /transfer`, the WebSocket to `/wait`, `PATCH /sync`, `PATCH /transfer`, and
+   `PATCH /stop` on the sender side, and `GET /transfer/{code}` plus `GET
+   /transfer/{code}/start` on the receiver side.
+4. Note the headers — `Origin`, `Referer`, `User-Agent`, and the exact
+   `Content-Type` on each request. Cloudflare is fussy about these.
+5. Replay them with `curl` first to confirm you understand the flow, then
+   write the client.
+
+The `.har` files themselves aren't in this repo (they contain real filenames
+and payloads), but any transfer you make will produce equivalent ones.
 
 ## Contributing
 
