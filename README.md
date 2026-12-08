@@ -1,18 +1,64 @@
 # beamit
 
-A Python client and CLI for the **JustBeamIt v0** transfer API
-(`api.justbeamit.com/v0`). Stdlib only — no dependencies.
+Hello. This is a small Python client and CLI for the JustBeamIt v0 API. It
+uses nothing but the standard library, so there's nothing to install beyond
+Python itself.
+
+## Why I made this
+
+Here's the situation I was in. I needed to get files off my home server and
+onto heavily blocked public computers, and vice versa. Those machines are
+filtered by Techloq and most of the internet is blocked, but for whatever
+reason Techloq allows justbeamit.com on nearly all of its plans. So I wanted a
+way to script file transfers to justbeamit.com.
+
+Now I can kick off a transfer from a Tailscale console, an SMS bridge, a cron
+job, whatever I can wire up, and then open the link in the browser of the
+public computer. The code is short enough to type by hand if I'm copying it
+off an SMS.
+
+## How it was built (in all honesty)
+
+I recorded a few .har files from real transfers (a tiny file, one over 10 MB,
+one over 100 MB, a multi-file one, a folder, etc.), gave them to DeepSeek, and
+let it work out the protocol and write the code. I tested it against real
+transfers and got it to fix any bug I could find through many more transfers
+and by using it in daily life, but I didn't reverse-engineer it by hand and
+I'm not going to pretend otherwise. If you want to know what those .har files
+actually revealed, the "What the .har files actually told us" section below is
+the write-up.
+
+It was a short project, mostly for fun, to solve a problem I actually had.
+Bugs and rough edges are likely. If you find any, or you want to improve
+something or add a new feature, please open an issue or a PR. I'd be glad to
+hear from you.
+
+## Contact
+
+Open an issue or a PR here on GitHub, or email me at yst.mtools@gmail.com.
+Email is usually faster.
+
+## Yiddish Version
+
+איך האָב געשריבן דעם קאָד כּדי אַריבערצופֿירן טעקעס פֿון מײַן סערווער אין דער
+היים צו די קאָמפּיוטערס אין דער ישיבֿה. פֿאַר עטלעכע סיבות איז די וועבזײַט
+Justbeamit.com אָפֿן אויף כּמעט אַלע קאָמפּיוטערס וואָס זענען פֿילטרירט דורך
+„טעכלאָק“ (Techloq); דעריבער דאַרף מען קענען אַריבערפֿירן טעקעס צו רובֿ
+פֿילטרירטע קאָמפּיוטערס. איר קענט זיך פֿרײַ פֿאַרבינדן מיט מיר דורך
+yst.mtools@gmail.com.
+
+## Credit
 
 Inspired by [pybeamit](https://github.com/cartertemm/pybeamit) by Carter Temm
-(MIT), but targets the newer v0 protocol and is **not** a drop-in replacement.
+(MIT). Not a drop-in replacement; pybeamit targets an older protocol.
 
-## Install
+## Getting it
 
 ```
 pip install beamit
 ```
 
-Or from source:
+Or if you'd rather build from source:
 
 ```
 git clone https://github.com/2geeks613-boop/beamit.git
@@ -20,10 +66,10 @@ cd beamit
 pip install .
 ```
 
-## CLI
+## Using the CLI
 
-Send one or more files or folders (folders are sent recursively, preserving
-their structure):
+Send one or more files or folders. Folders are sent recursively and keep
+their structure:
 
 ```
 $ beamit send file.zip
@@ -35,18 +81,18 @@ done: abc123
 $ beamit send my-folder/
 code: abc123
 waiting for receiver...
-compressed 209.7 MB to 204.2 kB, sent 204.2 kB in 3.1s
+compressed 209.7 MB to 204.2 MB, sent 204.2 MB in 3.1s
 done: abc123
 ```
 
-Receive by code:
+To receive, give it the code:
 
 ```
 $ beamit receive abc123 -d downloads
 downloads/file.zip
 ```
 
-Inspect a transfer:
+And if you just want to peek at a transfer before committing to it:
 
 ```
 $ beamit info abc123
@@ -56,11 +102,11 @@ files:  1
 ```
 
 Flags: `-v/--verbose`, `-q/--quiet`, `--raw` (save bytes verbatim),
-`--no-wait` (skip manifest polling — see the race note below),
-`--script` (machine-readable output: just the code on `send`, just the
-saved paths on `receive`).
+`--no-wait` (skip manifest polling).
 
-## Library
+## Using it as a library
+
+If you'd rather script it yourself:
 
 ```python
 from beamit import BeamIt
@@ -68,12 +114,7 @@ from beamit import BeamIt
 b = BeamIt()
 
 # Sender
-code = b.send(
-    ["file.zip"],
-    on_code=print,
-    on_progress=lambda p: print(f"{p:.0f}%"),
-    on_summary=lambda inp, out: print(f"{inp} -> {out} bytes"),
-)
+code = b.send(["file.zip"], on_code=print, on_progress=lambda p: print(f"{p:.0f}%"))
 
 # Receiver
 saved = b.receive(code, "downloads", on_progress=lambda p: print(f"{p:.0f}%"))
@@ -82,8 +123,14 @@ print(saved)
 
 ## Protocol notes
 
-The v0 API is undocumented; this client was built by observing the browser.
-The non-obvious bits:
+The v0 API is undocumented, so this client was built by watching what the
+browser does. There's a machine-readable description of every endpoint in
+[`openapi.yaml`](openapi.yaml) — load it into Swagger Editor, Postman, or
+`openapi-generator` if you want to poke at the API yourself or port this to
+another language.
+
+Here are the bits that aren't obvious, in case you're curious or you want to
+fix something:
 
 - **Cloudflare blocks the default urllib User-Agent** (error 1010). We send a
   browser UA.
@@ -104,9 +151,92 @@ The non-obvious bits:
 - **Race**: if the sender calls `/stop` before the receiver calls `/start`,
   `/start` returns the website HTML. `receive()` polls first by default.
 
+### What the .har files actually told us
+
+`openapi.yaml` gives you the shape of each endpoint. This section is the
+narrative version — the things you'd only notice by reading through real
+captured traffic, which is how this client was built. If you're writing your
+own client, read this before you start.
+
+**There is no authentication.** No API key, no token, no cookie. The only
+identifier is the 6-character code returned by `POST /transfer`, and anyone
+who has it can receive the transfer. That's the whole security model.
+
+**The sender and receiver are in lockstep.** The sender can't just upload
+whenever it likes — it has to wait for the receiver to show up. The sequence
+is:
+
+1. Sender: `POST /transfer` → gets a code.
+2. Sender: opens the `/wait` WebSocket and blocks.
+3. Receiver: opens the link, which polls `GET /transfer/{code}`.
+4. Server pushes `SYNC_TRANSFER` down the WebSocket.
+5. Sender: `PATCH /sync` with the manifest (JSON, as `text/plain`).
+6. Receiver: sees files in the manifest, calls `GET /start`.
+7. Server pushes `START_TRANSFER` down the WebSocket.
+8. Sender: `PATCH /transfer` with the bytes, in 10 MiB chunks.
+9. Sender: `PATCH /stop` when done.
+
+If you get the order wrong, things fail in confusing ways. In particular, if
+the sender calls `/stop` before the receiver calls `/start`, the receiver gets
+the JustBeamIt homepage HTML back instead of file data — no error, just HTML.
+That's why `receive()` polls the manifest first by default.
+
+**`/wait` is a WebSocket, not a poll.** It's a plain RFC 6455 connection that
+pushes JSON text frames of the form `{"data": "SYNC_TRANSFER"}`. No
+authentication, no subprotocol, no ping/pong requirement (though we answer
+pings anyway). The client in `beamit/websocket.py` is about 130 lines and
+does nothing else.
+
+**Chunks are exactly 10 MiB.** Not "about", not "up to" — the browser sends
+`PATCH /transfer` bodies of exactly 10,485,760 bytes, with the final chunk
+being whatever's left. Cloudflare rejects larger bodies. We match this
+exactly, and we also send `Connection: close` on every chunk, because
+otherwise long uploads die around the 200 MiB mark — presumably a per-
+connection byte cap somewhere in Cloudflare or the origin.
+
+**Single file vs multiple files changes the wire format.** One file is
+uploaded as raw bytes and comes back as `application/octet-stream` with a
+`Content-Disposition` filename. Two or more files are zipped on the fly and
+come back as `application/zip`. The receiver has to branch on the
+`Content-Type` header, *not* on magic bytes — `.docx`, `.xlsx`, `.epub` and
+friends are ZIPs too, so sniffing the first four bytes will mislead you.
+
+**The ZIP is built with per-file compression choices.** The browser uses
+`STORE` for things that are already compressed (`.jpg`, `.mp4`, `.zip`,
+`.docx`, etc.) and `DEFLATE` for everything else. We do the same — it saves
+CPU for no loss, since deflating a JPEG just makes it slightly bigger.
+
+**Filenames are UTF-8 sent as Latin-1.** The `Content-Disposition` header
+contains the filename as raw UTF-8 bytes, but HTTP headers are nominally
+Latin-1, so Python's `urllib` hands you mojibake. Re-encode as Latin-1 and
+decode as UTF-8 to get the original name back. This matters for any non-ASCII
+filename.
+
+**Cloudflare is fussy about headers.** The default `Python-urllib/3.x`
+User-Agent gets a 403 with error 1010 ("browser signature banned"). You need
+a realistic browser UA, plus `Origin: https://justbeamit.com` and a matching
+`Referer`. The receiver's `/start` request also wants a full browser-style
+`Accept` header and `Upgrade-Insecure-Requests: 1`. We send all of these.
+
+**The manifest is JSON but sent as `text/plain`.** `PATCH /sync` has a
+`Content-Type: text/plain;charset=UTF-8` header but the body is
+`{"files": [...]}`. Don't be clever and send `application/json` — the server
+rejects it.
+
+**Folder uploads preserve structure.** When you drop a folder onto the site,
+each file's manifest `path` is `/<foldername>/<relative path>`, and the ZIP
+entries use the same names. We replicate that in `_expand_paths()`.
+
+**Errors are inconsistent.** Some failures come back as HTTP 500 with a JSON
+body containing `{"data": {"error": "..."}}`; some come back as HTTP 200 with
+`{"data": "ok"}` even when nothing happened; and the "stream initialized"
+case is a 500 that actually means "you're too late, the sender is already
+uploading, go straight to `/start`". The client handles each of these
+explicitly rather than treating any non-200 as fatal.
+
 ## Contributing
 
-Issues and PRs welcome. Run the tests with:
+Issues and PRs are very welcome. To run the tests:
 
 ```
 pip install -e '.[test]'
@@ -115,4 +245,6 @@ pytest
 
 ## License
 
-MIT. See `LICENSE`.
+MIT, see `LICENSE`. This project is unofficial and not endorsed by
+JustBeamIt.
+
