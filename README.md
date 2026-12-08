@@ -17,6 +17,29 @@ job, whatever I can wire up, and then open the link in the browser of the
 public computer. The code is short enough to type by hand if I'm copying it
 off an SMS.
 
+## Sending files to non-geeks
+
+One of the nicest things about this setup is that the *recipient* doesn't
+need to install anything, run any commands, or even know what a terminal is.
+You run `beamit send` on your machine, get a 6-character code, and send that
+code to the recipient however you like — SMS, WhatsApp, email, a note on a
+post-it. They open [justbeamit.com](https://justbeamit.com), type the code
+into the box, and click download. That's it.
+
+The JustBeamIt website is deliberately simple: one text box, one button, no
+account, no sign-up, no app. That makes it a good fit for sending files to
+parents, clients, colleagues, or anyone else who'd rather not deal with
+Dropbox links, expiring WeTransfer emails, or "just install this app". The
+code is short enough to read out over the phone.
+
+So the workflow is:
+
+1. You: `beamit send holiday-photos.zip` → prints `code: abc123`.
+2. You: text the code to your mum.
+3. Her: opens justbeamit.com, types `abc123`, clicks download.
+
+No account on either side, and nothing to install for the person receiving.
+
 ## How it was built (in all honesty)
 
 I recorded a few .har files from real transfers (a tiny file, one over 10 MB,
