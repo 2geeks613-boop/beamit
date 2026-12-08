@@ -146,6 +146,8 @@ def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
     """
     pairs: list[tuple[str, str]] = []
     for p in paths:
+        if not os.path.exists(p):
+            raise BeamItError(f"no such file or directory: {p}")
         if os.path.isdir(p):
             base = os.path.basename(os.path.normpath(p))
             for root, _dirs, files in os.walk(p):
