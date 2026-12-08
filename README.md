@@ -21,21 +21,22 @@ off an SMS.
 
 One of the nicest things about this setup is that the *recipient* doesn't
 need to install anything, run any commands, or even know what a terminal is.
-You run `beamit send` on your machine, get a 6-character code, and send that
-code to the recipient however you like — SMS, WhatsApp, email, a note on a
-post-it. They open [justbeamit.com](https://justbeamit.com), type the code
-into the box, and click download. That's it.
+You run `beamit send` on your machine, get a 6-character transfer ID, and
+send that transfer ID to the recipient however you like — SMS, WhatsApp,
+email, a note on a post-it. They open
+[justbeamit.com](https://justbeamit.com), type the transfer ID into the box,
+and click download. That's it.
 
 The JustBeamIt website is deliberately simple: one text box, one button, no
 account, no sign-up, no app. That makes it a good fit for sending files to
 parents, clients, colleagues, or anyone else who'd rather not deal with
 Dropbox links, expiring WeTransfer emails, or "just install this app". The
-code is short enough to read out over the phone.
+transfer ID is short enough to read out over the phone.
 
 So the workflow is:
 
-1. You: `beamit send holiday-photos.zip` → prints `code: abc123`.
-2. You: text the code to your mum.
+1. You: `beamit send holiday-photos.zip` → prints `transfer ID: abc123`.
+2. You: text the transfer ID to your mum.
 3. Her: opens justbeamit.com, types `abc123`, clicks download.
 
 No account on either side, and nothing to install for the person receiving.
@@ -96,19 +97,19 @@ their structure:
 
 ```
 $ beamit send file.zip
-code: abc123
+transfer ID: abc123
 waiting for receiver...
 sent 12.3 MB in 4.5s
 done: abc123
 
 $ beamit send my-folder/
-code: abc123
+transfer ID: abc123
 waiting for receiver...
 compressed 209.7 MB to 204.2 MB, sent 204.2 MB in 3.1s
 done: abc123
 ```
 
-To receive, give it the code:
+To receive, give it the transfer ID:
 
 ```
 $ beamit receive abc123 -d downloads
@@ -137,10 +138,10 @@ from beamit import BeamIt
 b = BeamIt()
 
 # Sender
-code = b.send(["file.zip"], on_code=print, on_progress=lambda p: print(f"{p:.0f}%"))
+transfer_id = b.send(["file.zip"], on_code=print, on_progress=lambda p: print(f"{p:.0f}%"))
 
 # Receiver
-saved = b.receive(code, "downloads", on_progress=lambda p: print(f"{p:.0f}%"))
+saved = b.receive(transfer_id, "downloads", on_progress=lambda p: print(f"{p:.0f}%"))
 print(saved)
 ```
 
@@ -189,7 +190,7 @@ who has it can receive the transfer. That's the whole security model.
 whenever it likes — it has to wait for the receiver to show up. The sequence
 is:
 
-1. Sender: `POST /transfer` → gets a code.
+1. Sender: `POST /transfer` → gets a transfer ID.
 2. Sender: opens the `/wait` WebSocket and blocks.
 3. Receiver: opens the link, which polls `GET /transfer/{code}`.
 4. Server pushes `SYNC_TRANSFER` down the WebSocket.

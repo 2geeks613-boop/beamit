@@ -60,7 +60,7 @@ def _cmd_send(args: argparse.Namespace) -> int:
             # capture it while the upload continues.
             print(code, flush=True)
             return
-        print(f"code: {code}", flush=True)
+        print(f"transfer ID: {code}", flush=True)
         print("waiting for receiver...", flush=True)
 
     summary: dict[str, int] = {"input": 0, "uploaded": 0}
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "scripting-friendly output: no progress or chatter, and emit only "
-            "machine-readable values on stdout (the transfer code for 'send', "
+            "machine-readable values on stdout (the transfer ID for 'send', "
             "the saved paths for 'receive')"
         ),
     )
@@ -152,8 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     p_send.add_argument("files", nargs="+", help="local file paths")
     p_send.set_defaults(func=_cmd_send)
 
-    p_recv = sub.add_parser("receive", help="receive a transfer by code")
-    p_recv.add_argument("code", help="6-character transfer code")
+    p_recv = sub.add_parser("receive", help="receive a transfer by ID")
+    p_recv.add_argument("code", help="6-character transfer ID")
     p_recv.add_argument("-d", "--dest", default=".", help="destination directory")
     p_recv.add_argument(
         "--raw",
@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     p_recv.set_defaults(func=_cmd_receive)
 
     p_info = sub.add_parser("info", help="show a transfer's manifest")
-    p_info.add_argument("code", help="6-character transfer code")
+    p_info.add_argument("code", help="6-character transfer ID")
     p_info.set_defaults(func=_cmd_info)
 
     args = parser.parse_args(argv)

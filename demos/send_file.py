@@ -12,5 +12,5 @@ if len(sys.argv) != 2:
     raise SystemExit("usage: python demos/send_file.py path/to/file")
 
 b = BeamIt(verbose=True)
-code = b.send([sys.argv[1]], on_code=lambda c: print("code:", c))
+code = b.send([sys.argv[1]], on_code=lambda c: print("transfer ID:", c))
 print("done:", code)
