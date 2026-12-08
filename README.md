@@ -1,10 +1,55 @@
 # beamit
 
-A Python client and CLI for the **JustBeamIt v0** transfer API
-(`api.justbeamit.com/v0`). Stdlib only — no dependencies.
+Hi. This is a small Python client and CLI for the **JustBeamIt v0** transfer
+API (`api.justbeamit.com/v0`). It's stdlib only — no dependencies, nothing to
+install beyond Python itself.
+
+## Why this exists
+
+I wrote this for a very specific, slightly awkward problem: I needed to get
+files off my home server and onto the computers at my yeshiva. Those machines
+are locked down hard — most of the internet is blocked — but for whatever
+reason `justbeamit.com` is on the allow-list of almost every Techloq-filtered
+machine. So the obvious move was: use JustBeamIt, but drive it from a script
+instead of a browser.
+
+That means I can kick off a transfer from a Tailscale console, an SMS bridge,
+a cron job, or any other automation I can wire up, and the person on the other
+end just opens a link. No browser on my side, no clicking, no "can you drag
+this into the box for me".
+
+## How it was built (be honest)
+
+This was very much a vibe-coded project. I captured a handful of `.har` files
+from real transfers — a tiny file, something over 10 MB, something over
+100 MB, a multi-file transfer — handed them to DeepSeek, and let it work out
+the protocol and write the code. I reviewed it, tested it against real
+transfers, and cleaned it up, but I'm not going to pretend I sat down and
+reverse-engineered every byte by hand.
+
+It was a short project, done for fun, to solve a problem I actually had. If
+you find bugs, rough edges, or things that could be done better, I'd genuinely
+love to hear about it.
+
+## Contact
+
+- Open an issue or a pull request here on GitHub.
+- Or email me directly: **yst.mtools@gmail.com** — that's usually faster.
+
+## A note in Yiddish
+
+איך האָב געשריבן דעם קאָד כּדי אַריבערצופֿירן טעקעס פֿון מײַן סערווער אין דער
+היים צו די קאָמפּיוטערס אין דער ישיבֿה. פֿאַר עטלעכע סיבות איז די וועבזײַט
+Justbeamit.com אָפֿן אויף כּמעט אַלע קאָמפּיוטערס וואָס זענען פֿילטרירט דורך
+„טעכלאָק“ (Techloq); דעריבער דאַרף מען קענען אַריבערפֿירן טעקעס צו רובֿ
+פֿילטרירטע קאָמפּיוטערס. איר קענט זיך פֿרײַ פֿאַרבינדן מיט מיר דורך
+yst.mtools@gmail.com.
+
+## Credit where it's due
 
 Inspired by [pybeamit](https://github.com/cartertemm/pybeamit) by Carter Temm
-(MIT), but targets the newer v0 protocol and is **not** a drop-in replacement.
+(MIT). This is **not** a drop-in replacement for it — pybeamit targets an older
+protocol, this one targets v0.
 
 ## Install
 
@@ -99,7 +144,8 @@ The non-obvious bits:
 
 ## Contributing
 
-Issues and PRs welcome. Run the tests with:
+Issues and PRs are very welcome — this is a hobby project and I'm happy to
+learn from people who know more than I do. Run the tests with:
 
 ```
 pip install -e '.[test]'
@@ -108,4 +154,5 @@ pytest
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. Short version: use it, fork it, ship it, just don't blame
+me if it breaks. It's unofficial and not endorsed by JustBeamIt.

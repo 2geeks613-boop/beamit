@@ -21,3 +21,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Additional note (not part of the MIT licence terms, but please read it):
+
+This project is unofficial and is not affiliated with, endorsed by, or
+supported by JustBeamIt. It talks to a public API that was reverse-engineered
+from browser traffic and could change or disappear at any time. Use it at your
+own risk. The author accepts no responsibility for lost data, broken
+transfers, blocked accounts, or anything else that happens as a result of
+using this software. If you need a guarantee, use a service with a support
+contract.
