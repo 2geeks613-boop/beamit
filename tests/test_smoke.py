@@ -1,7 +1,5 @@
 """Offline smoke tests: imports, manifest serialisation, CLI parsing."""
 
-import json
-
 import pytest
 
 from beamit import BeamIt, BeamItError, FileEntry, __version__

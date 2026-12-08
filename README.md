@@ -81,7 +81,7 @@ done: abc123
 $ beamit send my-folder/
 code: abc123
 waiting for receiver...
-compressed 209.7 MB to 204.2 kB, sent 204.2 kB in 3.1s
+compressed 209.7 MB to 204.2 MB, sent 204.2 MB in 3.1s
 done: abc123
 ```
 
@@ -184,7 +184,7 @@ That's why `receive()` polls the manifest first by default.
 **`/wait` is a WebSocket, not a poll.** It's a plain RFC 6455 connection that
 pushes JSON text frames of the form `{"data": "SYNC_TRANSFER"}`. No
 authentication, no subprotocol, no ping/pong requirement (though we answer
-pings anyway). The client in `beamit/websocket.py` is about 150 lines and
+pings anyway). The client in `beamit/websocket.py` is about 130 lines and
 does nothing else.
 
 **Chunks are exactly 10 MiB.** Not "about", not "up to" — the browser sends
