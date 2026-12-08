@@ -1,18 +1,59 @@
 # Unofficial OpenAPI description of the JustBeamIt v0 API.
 # Reverse-engineered from browser traffic; not endorsed by JustBeamIt.
+#
+# This file describes the wire protocol as observed. It is not a contract:
+# the API is undocumented and may change without notice.
 openapi: 3.0.3
 info:
   title: JustBeamIt v0 (unofficial)
   version: "0.1.0"
-  description: >
-    Reverse-engineered description of api.justbeamit.com/v0. The 6-character
-    transfer code is the only identifier; there is no auth token.
+  description: |
+    Reverse-engineered description of `api.justbeamit.com/v0`.
+
+    **There is no authentication.** The 6-character transfer code returned by
+    `POST /transfer` is the only identifier, and anyone who has it can receive
+    the transfer.
+
+    **Cloudflare is fussy.** The default `Python-urllib/3.x` User-Agent gets a
+    403 with error 1010 ("browser signature banned"). Every request needs a
+    realistic browser `User-Agent`, plus `Origin: https://justbeamit.com` and
+    a matching `Referer`. The receiver's `/start` request also wants a full
+    browser-style `Accept` header and `Upgrade-Insecure-Requests: 1`.
+
+    **Chunks are exactly 10 MiB.** `PATCH /transfer/{code}/transfer` bodies
+    must be exactly 10,485,760 bytes (the final chunk may be smaller).
+    Cloudflare rejects larger bodies. Send `Connection: close` on every chunk
+    or long uploads die around the 200 MiB mark.
+
+    See the README for the full narrative write-up.
+  license:
+    name: MIT
+    url: https://github.com/2geeks613-boop/beamit/blob/master/LICENSE
 servers:
   - url: https://api.justbeamit.com/v0
+security: []
+tags:
+  - name: sender
+    description: Endpoints used by the sending side.
+  - name: receiver
+    description: Endpoints used by the receiving side.
+  - name: shared
+    description: Endpoints used by both sides.
 paths:
   /transfer:
     post:
+      tags: [sender]
       summary: Create a transfer
+      description: >
+        Creates a new transfer and returns its 6-character code. The body is
+        empty; `Content-Type: text/plain` is sent for parity with the browser.
+      requestBody:
+        required: false
+        content:
+          text/plain:
+            schema:
+              type: string
+              example: ""
       responses:
         "200":
           description: Transfer code
@@ -23,15 +64,19 @@ paths:
                 properties:
                   data:
                     type: string
+                    minLength: 6
+                    maxLength: 6
                     example: abc123
   /transfer/{code}:
     get:
+      tags: [shared]
       summary: Fetch the manifest
+      description: >
+        Polled by the receiver until `files` is non-empty. A 500 with
+        "stream initialized" in the body means the sender is already
+        uploading — proceed straight to `/start`.
       parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
+        - $ref: "#/components/parameters/Code"
       responses:
         "200":
           description: Manifest
@@ -41,44 +86,54 @@ paths:
                 type: object
                 properties:
                   data:
+                    $ref: "#/components/schemas/Manifest"
+        "500":
+          description: >
+            Either a real error, or "stream initialized" (which means the
+            sender is already uploading and the receiver should call
+            `/start` immediately).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
                     type: object
                     properties:
-                      status: { type: string }
-                      files:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            name: { type: string }
-                            path: { type: string }
-                            size: { type: integer }
-                            type: { type: string }
+                      error:
+                        type: string
+                        example: stream initialized
   /transfer/{code}/sync:
     patch:
-      summary: Send the manifest (sender)
+      tags: [sender]
+      summary: Send the manifest
+      description: >
+        Sent after the `/wait` WebSocket pushes `SYNC_TRANSFER`. The body is
+        JSON but the `Content-Type` must be `text/plain;charset=UTF-8` — the
+        server rejects `application/json`.
       parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
+        - $ref: "#/components/parameters/Code"
       requestBody:
         required: true
         content:
           text/plain:
             schema:
               type: string
-              description: JSON-encoded {"files": [...]}
+              description: JSON-encoded `{"files": [...]}`.
+              example: '{"files":[{"name":"a.txt","path":"/a.txt","size":3,"type":"text/plain"}]}'
       responses:
         "200":
-          description: ok
+          $ref: "#/components/responses/Ok"
   /transfer/{code}/transfer:
     patch:
-      summary: Send file bytes (sender)
+      tags: [sender]
+      summary: Send file bytes
+      description: >
+        Sent after the `/wait` WebSocket pushes `START_TRANSFER`. Each request
+        body must be exactly 10 MiB (10,485,760 bytes), except the final
+        chunk. Send `Connection: close` on every chunk.
       parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
+        - $ref: "#/components/parameters/Code"
       requestBody:
         required: true
         content:
@@ -86,49 +141,150 @@ paths:
             schema:
               type: string
               format: binary
+              maxLength: 10485760
       responses:
         "200":
-          description: ok
+          $ref: "#/components/responses/Ok"
   /transfer/{code}/stop:
     patch:
-      summary: Finish the transfer (sender)
+      tags: [sender]
+      summary: Finish the transfer
+      description: >
+        Sent after the last chunk. No request body. After this, the receiver
+        can no longer call `/start` — it will get the website HTML instead.
       parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
+        - $ref: "#/components/parameters/Code"
       responses:
         "200":
-          description: ok
+          $ref: "#/components/responses/Ok"
   /transfer/{code}/start:
     get:
-      summary: Download the transfer body (receiver)
+      tags: [receiver]
+      summary: Download the transfer body
+      description: |
+        Returns the file data. The response format depends on how many files
+        were sent:
+
+        - **One file**: raw bytes, `Content-Type: application/octet-stream`,
+          with the filename in `Content-Disposition`.
+        - **Two or more files**: a ZIP archive,
+          `Content-Type: application/zip`.
+
+        Branch on `Content-Type`, **not** on magic bytes — `.docx`, `.xlsx`,
+        `.epub` and friends are ZIPs too.
+
+        If the sender has already called `/stop`, this returns the JustBeamIt
+        homepage HTML with a 200 status. Check for `<!doctype html>` at the
+        start of the body.
       parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
+        - $ref: "#/components/parameters/Code"
       responses:
         "200":
           description: >
-            Raw file bytes (single file, application/octet-stream) or a ZIP
-            (multiple files, application/zip).
+            Raw file bytes (single file) or a ZIP (multiple files). May also
+            be the website HTML if the transfer has already stopped.
+          headers:
+            Content-Disposition:
+              description: >
+                Present for single-file transfers. The filename is raw UTF-8
+                bytes decoded as Latin-1; re-encode as Latin-1 and decode as
+                UTF-8 to recover the original name.
+              schema:
+                type: string
           content:
             application/octet-stream:
-              schema: { type: string, format: binary }
+              schema:
+                type: string
+                format: binary
             application/zip:
-              schema: { type: string, format: binary }
+              schema:
+                type: string
+                format: binary
+            text/html:
+              schema:
+                type: string
+                description: >
+                  The website HTML, returned when the transfer has already
+                  stopped or expired.
   /transfer/{code}/wait:
     get:
-      summary: WebSocket that pushes state transitions (sender)
-      description: >
-        Upgrade to WebSocket. Pushes JSON text frames {"data": "SYNC_TRANSFER"}
-        then {"data": "START_TRANSFER"}.
+      tags: [sender]
+      summary: WebSocket that pushes state transitions
+      description: |
+        **This is a WebSocket upgrade, not a normal GET.** Connect to
+        `wss://api.justbeamit.com/v0/transfer/{code}/wait` and read JSON text
+        frames of the form `{"data": "SYNC_TRANSFER"}` and
+        `{"data": "START_TRANSFER"}`.
+
+        No authentication, no subprotocol, no ping/pong requirement (though
+        answering pings is polite). The client in `beamit/websocket.py` is a
+        minimal RFC 6455 implementation.
       parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
+        - $ref: "#/components/parameters/Code"
       responses:
         "101":
-          description: Switching Protocols
+          description: Switching Protocols — the connection is now a WebSocket.
+components:
+  parameters:
+    Code:
+      name: code
+      in: path
+      required: true
+      description: The 6-character transfer code.
+      schema:
+        type: string
+        minLength: 6
+        maxLength: 6
+        example: abc123
+  responses:
+    Ok:
+      description: Success.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: string
+                example: ok
+  schemas:
+    FileEntry:
+      type: object
+      required: [name, path, size, type]
+      properties:
+        name:
+          type: string
+          description: The file's basename.
+          example: a.txt
+        path:
+          type: string
+          description: >
+            The path inside the transfer, always starting with `/`. For folder
+            uploads this is `/<foldername>/<relative path>`.
+          example: /a.txt
+        size:
+          type: integer
+          description: Size in bytes.
+          example: 3
+        type:
+          type: string
+          description: MIME type, or `application/octet-stream` if unknown.
+          example: text/plain
+    Manifest:
+      type: object
+      properties:
+        status:
+          type: string
+          description: Transfer state.
+          enum: [WAITING, SYNCED, STARTED, STOPPED, FAILURE, EXPIRED]
+          example: WAITING
+        files:
+          type: array
+          description: >
+            Empty until the sender has called `/sync`. The receiver polls
+            until this is non-empty.
+          items:
+            $ref: "#/components/schemas/FileEntry"
+        error:
+          type: string
+          description: Present only when the transfer has failed.
