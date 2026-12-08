@@ -183,8 +183,8 @@ captured traffic, which is how this client was built. If you're writing your
 own client, read this before you start.
 
 **There is no authentication.** No API key, no token, no cookie. The only
-identifier is the 6-character code returned by `POST /transfer`, and anyone
-who has it can receive the transfer. That's the whole security model.
+identifier is the 6-character transfer ID returned by `POST /transfer`, and
+anyone who has it can receive the transfer. That's the whole security model.
 
 **The sender and receiver are in lockstep.** The sender can't just upload
 whenever it likes — it has to wait for the receiver to show up. The sequence
