@@ -1,36 +1,38 @@
 # beamit
 
-A Python client and CLI for the JustBeamIt v0 API. Stdlib only, no
-dependencies.
+Hello. This is a small Python client and CLI for the JustBeamIt v0 API. It
+uses nothing but the standard library, so there's nothing to install beyond
+Python itself.
 
 ## Why I made this
 
-I needed to send files from my home server to the computers at my yeshiva.
-Those machines are filtered by Techloq and most of the internet is blocked,
-but justbeamit.com happens to be allowed on nearly all of them. So instead of
-opening a browser and dragging files around, I wanted to drive it from a
-script.
+Here's the situation I was in. I needed to get files off my home server and
+onto the computers at my yeshiva. Those machines are filtered by Techloq and
+most of the internet is blocked, but for whatever reason justbeamit.com is
+allowed on nearly all of them. So rather than opening a browser and dragging
+files around by hand, I wanted to drive the whole thing from a script.
 
-Now I can start a transfer from a Tailscale console, an SMS bridge, a cron
+Now I can kick off a transfer from a Tailscale console, an SMS bridge, a cron
 job, whatever I can wire up, and the person on the other end just opens the
-link.
+link. No browser on my side, no clicking, no "can you drag this into the box
+for me".
 
 ## How it was built
 
-I recorded a few .har files from real transfers (a tiny file, one over 10 MB,
-one over 100 MB, a multi-file one), gave them to DeepSeek, and let it work out
-the protocol and write the code. I tested it against real transfers and
-cleaned it up, but I didn't reverse-engineer it by hand and I'm not going to
-pretend otherwise.
+I should be upfront about this. I recorded a few .har files from real
+transfers (a tiny file, one over 10 MB, one over 100 MB, a multi-file one),
+gave them to DeepSeek, and let it work out the protocol and write the code. I
+tested it against real transfers and cleaned it up afterwards, but I didn't
+reverse-engineer it by hand and I'm not going to pretend otherwise.
 
 It was a short project, mostly for fun, to solve a problem I actually had.
-Bugs and rough edges are likely. If you find any, or want to improve
-something, open an issue or a PR.
+Bugs and rough edges are likely. If you find any, or you want to improve
+something, please open an issue or a PR. I'd be glad to hear from you.
 
 ## Contact
 
-GitHub issues/PRs, or email me at yst.mtools@gmail.com. Email is usually
-faster.
+Open an issue or a PR here on GitHub, or email me at yst.mtools@gmail.com.
+Email is usually faster.
 
 ## A note in Yiddish
 
@@ -46,13 +48,13 @@ yst.mtools@gmail.com.
 Inspired by [pybeamit](https://github.com/cartertemm/pybeamit) by Carter Temm
 (MIT). Not a drop-in replacement; pybeamit targets an older protocol.
 
-## Install
+## Getting it
 
 ```
 pip install beamit
 ```
 
-Or from source:
+Or if you'd rather build from source:
 
 ```
 git clone https://github.com/2geeks613-boop/beamit.git
@@ -60,10 +62,10 @@ cd beamit
 pip install .
 ```
 
-## CLI
+## Using the CLI
 
-Send one or more files or folders (folders are sent recursively, preserving
-their structure):
+Send one or more files or folders. Folders are sent recursively and keep
+their structure:
 
 ```
 $ beamit send file.zip
@@ -79,14 +81,14 @@ compressed 209.7 MB to 204.2 kB, sent 204.2 kB in 3.1s
 done: abc123
 ```
 
-Receive by code:
+To receive, give it the code:
 
 ```
 $ beamit receive abc123 -d downloads
 downloads/file.zip
 ```
 
-Inspect a transfer:
+And if you just want to peek at a transfer before committing to it:
 
 ```
 $ beamit info abc123
@@ -98,7 +100,9 @@ files:  1
 Flags: `-v/--verbose`, `-q/--quiet`, `--raw` (save bytes verbatim),
 `--no-wait` (skip manifest polling).
 
-## Library
+## Using it as a library
+
+If you'd rather script it yourself:
 
 ```python
 from beamit import BeamIt
@@ -115,8 +119,9 @@ print(saved)
 
 ## Protocol notes
 
-The v0 API is undocumented; this client was built by observing the browser.
-The non-obvious bits:
+The v0 API is undocumented, so this client was built by watching what the
+browser does. Here are the bits that aren't obvious, in case you're curious or
+you want to fix something:
 
 - **Cloudflare blocks the default urllib User-Agent** (error 1010). We send a
   browser UA.
@@ -139,7 +144,7 @@ The non-obvious bits:
 
 ## Contributing
 
-Issues and PRs welcome. Tests:
+Issues and PRs are very welcome. To run the tests:
 
 ```
 pip install -e '.[test]'
@@ -148,4 +153,5 @@ pytest
 
 ## License
 
-MIT, see `LICENSE`. Unofficial, not endorsed by JustBeamIt.
+MIT, see `LICENSE`. This project is unofficial and not endorsed by
+JustBeamIt.
