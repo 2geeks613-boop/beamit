@@ -119,7 +119,7 @@ paths:
           text/plain:
             schema:
               type: string
-              description: JSON-encoded `{"files": [...]}`.
+              description: 'JSON-encoded `{"files": [...]}`.'
               example: |
                 {"files":[{"name":"a.txt","path":"/a.txt","size":3,"type":"text/plain"}]}
       responses:
