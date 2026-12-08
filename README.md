@@ -19,9 +19,11 @@ copying it off an SMS to) in the browser of the public computers easily.
 
 I recorded a few .har files from real transfers (a tiny file, one over 10 MB, one over 100 MB, 
 a multi-file one, a folder etc.), gave them to DeepSeek, and let it work out the protocol and 
-write the code. I tested it against real transfers and go tit to fix any bug i could find 
-through many more transfers and using it in daily life, but I didn't
-reverse-engineer it by hand and I'm not going to pretend otherwise.
+write the code. I tested it against real transfers and got it to fix any bug
+I could find through many more transfers and by using it in daily life, but I
+didn't reverse-engineer it by hand and I'm not going to pretend otherwise. If
+you want to do the same, the "Replicating this yourself" section below walks
+through the process.
 
 It was a short project, mostly for fun, to solve a problem I actually had.
 Bugs and rough edges are likely. If you find any, or you want to improve/add a new feature,
