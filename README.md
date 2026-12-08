@@ -56,7 +56,9 @@ files:  1
 ```
 
 Flags: `-v/--verbose`, `-q/--quiet`, `--raw` (save bytes verbatim),
-`--no-wait` (skip manifest polling).
+`--no-wait` (skip manifest polling — see the race note below),
+`--script` (machine-readable output: just the code on `send`, just the
+saved paths on `receive`).
 
 ## Library
 
@@ -66,7 +68,12 @@ from beamit import BeamIt
 b = BeamIt()
 
 # Sender
-code = b.send(["file.zip"], on_code=print, on_progress=lambda p: print(f"{p:.0f}%"))
+code = b.send(
+    ["file.zip"],
+    on_code=print,
+    on_progress=lambda p: print(f"{p:.0f}%"),
+    on_summary=lambda inp, out: print(f"{inp} -> {out} bytes"),
+)
 
 # Receiver
 saved = b.receive(code, "downloads", on_progress=lambda p: print(f"{p:.0f}%"))
@@ -108,4 +115,4 @@ pytest
 
 ## License
 
-MIT. See `license`.
+MIT. See `LICENSE`.
