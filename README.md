@@ -1,40 +1,36 @@
 # beamit
 
-Hi. This is a small Python client and CLI for the **JustBeamIt v0** transfer
-API (`api.justbeamit.com/v0`). It's stdlib only — no dependencies, nothing to
-install beyond Python itself.
+A Python client and CLI for the JustBeamIt v0 API. Stdlib only, no
+dependencies.
 
-## Why this exists
+## Why I made this
 
-I wrote this for a very specific, slightly awkward problem: I needed to get
-files off my home server and onto the computers at my yeshiva. Those machines
-are locked down hard — most of the internet is blocked — but for whatever
-reason `justbeamit.com` is on the allow-list of almost every Techloq-filtered
-machine. So the obvious move was: use JustBeamIt, but drive it from a script
-instead of a browser.
+I needed to send files from my home server to the computers at my yeshiva.
+Those machines are filtered by Techloq and most of the internet is blocked,
+but justbeamit.com happens to be allowed on nearly all of them. So instead of
+opening a browser and dragging files around, I wanted to drive it from a
+script.
 
-That means I can kick off a transfer from a Tailscale console, an SMS bridge,
-a cron job, or any other automation I can wire up, and the person on the other
-end just opens a link. No browser on my side, no clicking, no "can you drag
-this into the box for me".
+Now I can start a transfer from a Tailscale console, an SMS bridge, a cron
+job, whatever I can wire up, and the person on the other end just opens the
+link.
 
-## How it was built (be honest)
+## How it was built
 
-This was very much a vibe-coded project. I captured a handful of `.har` files
-from real transfers — a tiny file, something over 10 MB, something over
-100 MB, a multi-file transfer — handed them to DeepSeek, and let it work out
-the protocol and write the code. I reviewed it, tested it against real
-transfers, and cleaned it up, but I'm not going to pretend I sat down and
-reverse-engineered every byte by hand.
+I recorded a few .har files from real transfers (a tiny file, one over 10 MB,
+one over 100 MB, a multi-file one), gave them to DeepSeek, and let it work out
+the protocol and write the code. I tested it against real transfers and
+cleaned it up, but I didn't reverse-engineer it by hand and I'm not going to
+pretend otherwise.
 
-It was a short project, done for fun, to solve a problem I actually had. If
-you find bugs, rough edges, or things that could be done better, I'd genuinely
-love to hear about it.
+It was a short project, mostly for fun, to solve a problem I actually had.
+Bugs and rough edges are likely. If you find any, or want to improve
+something, open an issue or a PR.
 
 ## Contact
 
-- Open an issue or a pull request here on GitHub.
-- Or email me directly: **yst.mtools@gmail.com** — that's usually faster.
+GitHub issues/PRs, or email me at yst.mtools@gmail.com. Email is usually
+faster.
 
 ## A note in Yiddish
 
@@ -45,11 +41,10 @@ Justbeamit.com אָפֿן אויף כּמעט אַלע קאָמפּיוטערס 
 פֿילטרירטע קאָמפּיוטערס. איר קענט זיך פֿרײַ פֿאַרבינדן מיט מיר דורך
 yst.mtools@gmail.com.
 
-## Credit where it's due
+## Credit
 
 Inspired by [pybeamit](https://github.com/cartertemm/pybeamit) by Carter Temm
-(MIT). This is **not** a drop-in replacement for it — pybeamit targets an older
-protocol, this one targets v0.
+(MIT). Not a drop-in replacement; pybeamit targets an older protocol.
 
 ## Install
 
@@ -144,8 +139,7 @@ The non-obvious bits:
 
 ## Contributing
 
-Issues and PRs are very welcome — this is a hobby project and I'm happy to
-learn from people who know more than I do. Run the tests with:
+Issues and PRs welcome. Tests:
 
 ```
 pip install -e '.[test]'
@@ -154,5 +148,4 @@ pytest
 
 ## License
 
-MIT. See `LICENSE`. Short version: use it, fork it, ship it, just don't blame
-me if it breaks. It's unofficial and not endorsed by JustBeamIt.
+MIT, see `LICENSE`. Unofficial, not endorsed by JustBeamIt.
