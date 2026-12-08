@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import mimetypes
@@ -106,6 +107,8 @@ def _json_call(
         raise BeamItError(f"{method} {path} -> HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise BeamItError(f"{method} {path} -> {exc.reason}") from exc
+    except (TimeoutError, http.client.HTTPException) as exc:
+        raise BeamItError(f"{method} {path} -> {exc!r}") from exc
 
     if not raw:
         return None
@@ -126,7 +129,10 @@ def _entry_for(path: str, *, arcname: str | None = None) -> FileEntry:
     """
     rel = arcname or os.path.basename(path)
     name = os.path.basename(rel)
-    size = os.path.getsize(path)
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        raise BeamItError(f"cannot stat {path}: {exc.strerror or exc}") from exc
     mime, _ = mimetypes.guess_type(name)
     return FileEntry(
         name=name,
@@ -146,11 +152,19 @@ def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
     """
     pairs: list[tuple[str, str]] = []
     for p in paths:
-        if not os.path.exists(p):
+        if not os.path.lexists(p):
             raise BeamItError(f"no such file or directory: {p}")
+        if os.path.islink(p) and not os.path.exists(p):
+            raise BeamItError(f"broken symbolic link: {p}")
         if os.path.isdir(p):
             base = os.path.basename(os.path.normpath(p))
-            for root, _dirs, files in os.walk(p):
+
+            def _onerror(exc: OSError) -> None:
+                raise BeamItError(
+                    f"cannot read directory {exc.filename}: {exc.strerror or exc}"
+                ) from exc
+
+            for root, _dirs, files in os.walk(p, onerror=_onerror):
                 for fname in files:
                     full = os.path.join(root, fname)
                     rel = os.path.relpath(full, p)
@@ -379,9 +393,23 @@ class BeamIt:
         size = os.path.getsize(path)
         self._log(f"uploading {label} ({size} bytes)")
 
+        if size == 0:
+            # Nothing to upload; the manifest already declares a 0-byte file.
+            if on_progress is not None:
+                on_progress(100.0)
+            if on_progress_detail is not None:
+                on_progress_detail(100.0, 0, 0, 0.0)
+            return
+
         sent = 0
         started = time.monotonic()
-        with open(path, "rb") as fh:
+        try:
+            fh = open(path, "rb")
+        except OSError as exc:
+            raise BeamItError(
+                f"cannot open {path}: {exc.strerror or exc}"
+            ) from exc
+        with fh:
             while True:
                 chunk = fh.read(CHUNK_SIZE)
                 if not chunk:
@@ -447,13 +475,22 @@ class BeamIt:
 
         sink = _ChunkedSink(CHUNK_SIZE, on_chunk)
         total = len(pairs)
-        with zipfile.ZipFile(sink, "w") as zf:
-            for i, (path, arcname) in enumerate(pairs, 1):
-                size = os.path.getsize(path)
-                method = _compression_for(path)
-                kind = "store" if method == zipfile.ZIP_STORED else "deflate"
-                self._log(f"zipping {i}/{total}: {arcname} ({size} bytes, {kind})")
-                zf.write(path, arcname=arcname, compress_type=method)
+        try:
+            with zipfile.ZipFile(sink, "w") as zf:
+                for i, (path, arcname) in enumerate(pairs, 1):
+                    size = os.path.getsize(path)
+                    method = _compression_for(path)
+                    kind = "store" if method == zipfile.ZIP_STORED else "deflate"
+                    self._log(f"zipping {i}/{total}: {arcname} ({size} bytes, {kind})")
+                    zf.write(path, arcname=arcname, compress_type=method)
+        except zipfile.LargeZipFile as exc:
+            raise BeamItError(
+                "transfer too large for a ZIP archive (ZIP64 required)"
+            ) from exc
+        except OSError as exc:
+            raise BeamItError(
+                f"error while zipping: {exc.strerror or exc}"
+            ) from exc
         # zipfile does NOT close the underlying file object, so emit the
         # trailing partial chunk ourselves.
         sink.close()
@@ -563,6 +600,8 @@ class BeamIt:
             ) from exc
         except urllib.error.URLError as exc:
             raise BeamItError(f"GET /transfer/{code}/start -> {exc.reason}") from exc
+        except (TimeoutError, http.client.HTTPException) as exc:
+            raise BeamItError(f"GET /transfer/{code}/start -> {exc!r}") from exc
 
     def _wait_for_start(self, code: str, *, timeout: float = WAIT_TIMEOUT) -> None:
         """Wait until the sender has published a manifest for this transfer."""
@@ -625,7 +664,13 @@ class BeamIt:
         is_zip = "zip" in ctype.lower()
         if is_zip:
             saved: list[str] = []
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            try:
+                zf = zipfile.ZipFile(io.BytesIO(data))
+            except zipfile.BadZipFile as exc:
+                raise BeamItError(
+                    f"downloaded archive is corrupt or truncated: {exc}"
+                ) from exc
+            with zf:
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
@@ -645,6 +690,8 @@ class BeamIt:
             return saved
 
         safe_name = _filename_from_disposition(cdisp, f"{code}.bin")
+        if safe_name in ("", ".", ".."):
+            safe_name = f"{code}.bin"
         out_path = os.path.join(dest_dir, safe_name)
         with open(out_path, "wb") as fh:
             fh.write(data)
