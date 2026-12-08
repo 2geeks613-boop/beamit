@@ -108,4 +108,4 @@ pytest
 
 ## License
 
-MIT. See `license`.
+MIT. See `LICENSE`.
