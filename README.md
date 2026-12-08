@@ -22,8 +22,8 @@ a multi-file one, a folder etc.), gave them to DeepSeek, and let it work out the
 write the code. I tested it against real transfers and got it to fix any bug
 I could find through many more transfers and by using it in daily life, but I
 didn't reverse-engineer it by hand and I'm not going to pretend otherwise. If
-you want to do the same, the "Replicating this yourself" section below walks
-through the process.
+you want to know what those .har files actually revealed, the "What the .har
+files actually told us" section below is the write-up.
 
 It was a short project, mostly for fun, to solve a problem I actually had.
 Bugs and rough edges are likely. If you find any, or you want to improve/add a new feature,
@@ -147,27 +147,88 @@ fix something:
 - **Race**: if the sender calls `/stop` before the receiver calls `/start`,
   `/start` returns the website HTML. `receive()` polls first by default.
 
-### Replicating this yourself
+### What the .har files actually told us
 
-If you want to build your own client (or just understand how this one was
-made), the process was:
+`openapi.yaml` gives you the shape of each endpoint. This section is the
+narrative version — the things you'd only notice by reading through real
+captured traffic, which is how this client was built. If you're writing your
+own client, read this before you start.
 
-1. Open justbeamit.com in a browser with DevTools open, on the Network tab,
-   with "Preserve log" ticked.
-2. Do a real transfer — send a small file, then a large one, then several
-   files, then a folder. Save each session as a `.har` file (right-click the
-   request list → "Save all as HAR with content").
-3. Read through the requests in order. The interesting ones are `POST
-   /transfer`, the WebSocket to `/wait`, `PATCH /sync`, `PATCH /transfer`, and
-   `PATCH /stop` on the sender side, and `GET /transfer/{code}` plus `GET
-   /transfer/{code}/start` on the receiver side.
-4. Note the headers — `Origin`, `Referer`, `User-Agent`, and the exact
-   `Content-Type` on each request. Cloudflare is fussy about these.
-5. Replay them with `curl` first to confirm you understand the flow, then
-   write the client.
+**There is no authentication.** No API key, no token, no cookie. The only
+identifier is the 6-character code returned by `POST /transfer`, and anyone
+who has it can receive the transfer. That's the whole security model.
 
-The `.har` files themselves aren't in this repo (they contain real filenames
-and payloads), but any transfer you make will produce equivalent ones.
+**The sender and receiver are in lockstep.** The sender can't just upload
+whenever it likes — it has to wait for the receiver to show up. The sequence
+is:
+
+1. Sender: `POST /transfer` → gets a code.
+2. Sender: opens the `/wait` WebSocket and blocks.
+3. Receiver: opens the link, which polls `GET /transfer/{code}`.
+4. Server pushes `SYNC_TRANSFER` down the WebSocket.
+5. Sender: `PATCH /sync` with the manifest (JSON, as `text/plain`).
+6. Receiver: sees files in the manifest, calls `GET /start`.
+7. Server pushes `START_TRANSFER` down the WebSocket.
+8. Sender: `PATCH /transfer` with the bytes, in 10 MiB chunks.
+9. Sender: `PATCH /stop` when done.
+
+If you get the order wrong, things fail in confusing ways. In particular, if
+the sender calls `/stop` before the receiver calls `/start`, the receiver gets
+the JustBeamIt homepage HTML back instead of file data — no error, just HTML.
+That's why `receive()` polls the manifest first by default.
+
+**`/wait` is a WebSocket, not a poll.** It's a plain RFC 6455 connection that
+pushes JSON text frames of the form `{"data": "SYNC_TRANSFER"}`. No
+authentication, no subprotocol, no ping/pong requirement (though we answer
+pings anyway). The client in `beamit/websocket.py` is about 150 lines and
+does nothing else.
+
+**Chunks are exactly 10 MiB.** Not "about", not "up to" — the browser sends
+`PATCH /transfer` bodies of exactly 10,485,760 bytes, with the final chunk
+being whatever's left. Cloudflare rejects larger bodies. We match this
+exactly, and we also send `Connection: close` on every chunk, because
+otherwise long uploads die around the 200 MiB mark — presumably a per-
+connection byte cap somewhere in Cloudflare or the origin.
+
+**Single file vs multiple files changes the wire format.** One file is
+uploaded as raw bytes and comes back as `application/octet-stream` with a
+`Content-Disposition` filename. Two or more files are zipped on the fly and
+come back as `application/zip`. The receiver has to branch on the
+`Content-Type` header, *not* on magic bytes — `.docx`, `.xlsx`, `.epub` and
+friends are ZIPs too, so sniffing the first four bytes will mislead you.
+
+**The ZIP is built with per-file compression choices.** The browser uses
+`STORE` for things that are already compressed (`.jpg`, `.mp4`, `.zip`,
+`.docx`, etc.) and `DEFLATE` for everything else. We do the same — it saves
+CPU for no loss, since deflating a JPEG just makes it slightly bigger.
+
+**Filenames are UTF-8 sent as Latin-1.** The `Content-Disposition` header
+contains the filename as raw UTF-8 bytes, but HTTP headers are nominally
+Latin-1, so Python's `urllib` hands you mojibake. Re-encode as Latin-1 and
+decode as UTF-8 to get the original name back. This matters for any non-ASCII
+filename.
+
+**Cloudflare is fussy about headers.** The default `Python-urllib/3.x`
+User-Agent gets a 403 with error 1010 ("browser signature banned"). You need
+a realistic browser UA, plus `Origin: https://justbeamit.com` and a matching
+`Referer`. The receiver's `/start` request also wants a full browser-style
+`Accept` header and `Upgrade-Insecure-Requests: 1`. We send all of these.
+
+**The manifest is JSON but sent as `text/plain`.** `PATCH /sync` has a
+`Content-Type: text/plain;charset=UTF-8` header but the body is
+`{"files": [...]}`. Don't be clever and send `application/json` — the server
+rejects it.
+
+**Folder uploads preserve structure.** When you drop a folder onto the site,
+each file's manifest `path` is `/<foldername>/<relative path>`, and the ZIP
+entries use the same names. We replicate that in `_expand_paths()`.
+
+**Errors are inconsistent.** Some failures come back as HTTP 500 with a JSON
+body containing `{"data": {"error": "..."}}`; some come back as HTTP 200 with
+`{"data": "ok"}` even when nothing happened; and the "stream initialized"
+case is a 500 that actually means "you're too late, the sender is already
+uploading, go straight to `/start`". The client handles each of these
+explicitly rather than treating any non-200 as fatal.
 
 ## Contributing
 
