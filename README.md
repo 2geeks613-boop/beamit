@@ -7,26 +7,24 @@ Python itself.
 ## Why I made this
 
 Here's the situation I was in. I needed to get files off my home server and
-onto the computers at my yeshiva. Those machines are filtered by Techloq and
-most of the internet is blocked, but for whatever reason justbeamit.com is
-allowed on nearly all of them. So rather than opening a browser and dragging
-files around by hand, I wanted to drive the whole thing from a script.
+onto heavily blocked public comuters and vive versa. Those machines are filtered by Techloq and
+most of the internet is blocked, but for whatever reason Techloq allows justbeamit.com
+on nearly all of its plans. So I wanted a way to script file ransfers to justbeamit.com.
 
 Now I can kick off a transfer from a Tailscale console, an SMS bridge, a cron
-job, whatever I can wire up, and the person on the other end just opens the
-link. No browser on my side, no clicking, no "can you drag this into the box
-for me".
+job, whatever I can wire up, and open the link (an easy one to type up if i 
+copying it off an SMS to) in the browser of the public computers easily. 
 
-## How it was built
+## How it was built (In all honesty)
 
-I should be upfront about this. I recorded a few .har files from real
-transfers (a tiny file, one over 10 MB, one over 100 MB, a multi-file one),
-gave them to DeepSeek, and let it work out the protocol and write the code. I
-tested it against real transfers and cleaned it up afterwards, but I didn't
+I recorded a few .har files from real transfers (a tiny file, one over 10 MB, one over 100 MB, 
+a multi-file one, a folder etc.), gave them to DeepSeek, and let it work out the protocol and 
+write the code. I tested it against real transfers and go tit to fix any bug i could find 
+through many more transfers and using it in daily life, but I didn't
 reverse-engineer it by hand and I'm not going to pretend otherwise.
 
 It was a short project, mostly for fun, to solve a problem I actually had.
-Bugs and rough edges are likely. If you find any, or you want to improve
+Bugs and rough edges are likely. If you find any, or you want to improve/add a new feature,
 something, please open an issue or a PR. I'd be glad to hear from you.
 
 ## Contact
@@ -34,7 +32,7 @@ something, please open an issue or a PR. I'd be glad to hear from you.
 Open an issue or a PR here on GitHub, or email me at yst.mtools@gmail.com.
 Email is usually faster.
 
-## A note in Yiddish
+## Yiddish Version
 
 איך האָב געשריבן דעם קאָד כּדי אַריבערצופֿירן טעקעס פֿון מײַן סערווער אין דער
 היים צו די קאָמפּיוטערס אין דער ישיבֿה. פֿאַר עטלעכע סיבות איז די וועבזײַט
@@ -155,3 +153,4 @@ pytest
 
 MIT, see `LICENSE`. This project is unofficial and not endorsed by
 JustBeamIt.
+
