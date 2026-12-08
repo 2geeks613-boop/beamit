@@ -562,11 +562,11 @@ class BeamIt:
         except urllib.error.URLError as exc:
             raise BeamItError(f"GET /transfer/{code}/start -> {exc.reason}") from exc
 
-    def _wait_for_start(self, code: str, *, timeout: float = 600.0) -> None:
+    def _wait_for_start(self, code: str, *, timeout: float = WAIT_TIMEOUT) -> None:
         """Wait until the sender has published a manifest for this transfer."""
         deadline = time.time() + timeout
         while time.time() < deadline:
-            self._log("receiver: GET /transfer/{code} (poll manifest)")
+            self._log(f"receiver: GET /transfer/{code} (poll manifest)")
             try:
                 manifest = get_manifest(code)
             except BeamItError as exc:

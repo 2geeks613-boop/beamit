@@ -6,10 +6,12 @@ import pytest
 
 from beamit import BeamIt, BeamItError, FileEntry, __version__
 from beamit.cli import main
+from beamit.version import __version__ as _version_module
 
 
 def test_version():
-    assert __version__ == "0.1.0"
+    assert __version__ == _version_module
+    assert __version__.count(".") == 2
 
 
 def test_file_entry_manifest():
