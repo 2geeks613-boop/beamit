@@ -1,6 +1,6 @@
 # beamit
 
-Hello. This is a small Python client and CLI for the JustBeamIt v0 API. It
+This is a small Python client and CLI for the JustBeamIt v0 API. It
 uses nothing but the standard library, so there's nothing to install beyond
 Python itself.
 
