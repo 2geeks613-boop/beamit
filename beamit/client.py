@@ -163,7 +163,8 @@ def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
         if os.path.islink(p) and not os.path.exists(p):
             raise BeamItError(f"broken symbolic link: {p}")
         if os.path.isdir(p):
-            base = os.path.basename(os.path.normpath(p))
+            # abspath so that "." and ".." become the folder's real name.
+            base = os.path.basename(os.path.abspath(p))
 
             def _onerror(exc: OSError) -> None:
                 raise BeamItError(
@@ -178,7 +179,21 @@ def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
                     pairs.append((full, arcname))
         else:
             pairs.append((p, os.path.basename(p)))
-    return pairs
+
+    # Two inputs can share a name (x/n.txt and y/n.txt). Number the repeats so
+    # that the receiver doesn't lose one of them.
+    taken = {arcname for _, arcname in pairs}
+    seen: set[str] = set()
+    unique: list[tuple[str, str]] = []
+    for local, arcname in pairs:
+        name = arcname
+        n = 0
+        while name in seen or (n and name in taken):
+            n += 1
+            name = _numbered(arcname, n)
+        seen.add(name)
+        unique.append((local, name))
+    return unique
 
 
 class _ChunkedSink(io.RawIOBase):

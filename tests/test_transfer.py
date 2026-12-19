@@ -152,3 +152,43 @@ def test_receive_corrupt_zip_leaves_nothing_behind(server, tmp_path):
     with pytest.raises(BeamItError, match="corrupt"):
         receive(tmp_path)
     assert names(tmp_path) == []
+
+
+# -- sending ---------------------------------------------------------------
+
+
+def write(path, data=b"x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return str(path)
+
+
+def uploaded_zip(server):
+    return zipfile.ZipFile(io.BytesIO(bytes(server.uploaded)))
+
+
+def test_send_single_file(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(client, "CHUNK_SIZE", 1000)
+    data = os.urandom(2500)
+    assert BeamIt().send([write(tmp_path / "a.bin", data)]) == CODE
+    assert bytes(server.uploaded) == data
+    assert server.requests.count(f"PATCH /transfer/{CODE}/transfer") == 3
+    assert server.requests[-1] == f"PATCH /transfer/{CODE}/stop"
+
+
+def test_send_files_with_the_same_name(server, tmp_path):
+    BeamIt().send([
+        write(tmp_path / "x" / "n.txt", b"one"),
+        write(tmp_path / "y" / "n.txt", b"two"),
+        write(tmp_path / "z" / "n (1).txt", b"three"),
+    ])
+    with uploaded_zip(server) as zf:
+        got = {n: zf.read(n) for n in zf.namelist()}
+    assert got == {"n.txt": b"one", "n (2).txt": b"two", "n (1).txt": b"three"}
+
+
+@pytest.mark.parametrize("arg, expected", [(".", "p/q/f"), ("..", "top/p/q/f")])
+def test_send_dot_paths_use_the_real_folder_name(tmp_path, monkeypatch, arg, expected):
+    write(tmp_path / "top" / "p" / "q" / "f")
+    monkeypatch.chdir(tmp_path / "top" / "p")
+    assert [arc for _, arc in client._expand_paths([arg])] == [expected]
