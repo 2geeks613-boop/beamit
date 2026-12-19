@@ -11,6 +11,7 @@ import pytest
 
 import beamit.client as client
 from beamit import BeamIt, BeamItError
+from beamit.cli import main
 
 CODE = "abc123"
 
@@ -247,3 +248,23 @@ def test_failure_while_zipping_uploads_nothing(server, tmp_path):
     gc.collect()  # the sink must not flush leftovers when it is destroyed
     assert server.uploaded == b""
     assert f"PATCH /transfer/{CODE}/stop" not in server.requests
+
+
+# -- command line ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("before, after", [(["--script"], []), ([], ["--script"])])
+def test_cli_flags_work_on_either_side(server, tmp_path, capsys, before, after):
+    path = write(tmp_path / "a.txt")
+    assert main([*before, "send", *after, path]) == 0
+    out = capsys.readouterr()
+    assert out.out == f"{CODE}\n"
+    assert out.err == ""
+
+
+@pytest.mark.parametrize("code", ["abc 123", "", "../x"])
+@pytest.mark.parametrize("command", ["info", "receive"])
+def test_cli_invalid_transfer_id(server, capsys, command, code):
+    assert main([command, code]) == 1
+    assert "invalid transfer ID" in capsys.readouterr().err
+    assert server.requests == []

@@ -7,6 +7,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import shutil
 import sys
 import time
@@ -311,8 +312,19 @@ def _filename_from_disposition(cdisp: str, fallback: str) -> str:
     return os.path.basename(name) or fallback
 
 
+def _check_code(code: str) -> str:
+    """Return `code` without surrounding spaces, or raise if it can't be an ID."""
+    code = code.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", code):
+        raise BeamItError(
+            f"invalid transfer ID: {code!r} (expected 6 characters, like abc123)"
+        )
+    return code
+
+
 def get_manifest(code: str) -> dict:
     """Fetch the manifest for a transfer. Returns the raw `data` dict."""
+    code = _check_code(code)
     url = f"{API_BASE}/transfer/{code}"
     headers = {
         "Referer": f"{ORIGIN}/{code}",
@@ -331,6 +343,8 @@ def get_manifest(code: str) -> dict:
         ) from exc
     except urllib.error.URLError as exc:
         raise BeamItError(f"GET /transfer/{code} -> {exc.reason}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise BeamItError(f"GET /transfer/{code} -> {exc!r}") from exc
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -744,6 +758,7 @@ class BeamIt:
         Existing files are never overwritten: if a name is taken, the new file
         is saved as "name (1).ext" and so on. Returns the paths actually used.
         """
+        code = _check_code(code)
         os.makedirs(dest_dir, exist_ok=True)
         if wait:
             self._wait_for_start(code)

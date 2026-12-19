@@ -129,30 +129,46 @@ def _cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="beamit",
-        description="Send and receive files via JustBeamIt (v0 API).",
+def _add_output_flags(parser: argparse.ArgumentParser, *, default) -> None:
+    """Add the flags accepted both before and after the subcommand.
+
+    Subcommands pass default=SUPPRESS so that leaving a flag out there doesn't
+    reset one given before the subcommand.
+    """
+    parser.add_argument(
+        "-v", "--verbose", action="store_true", default=default, help="verbose logging"
     )
-    parser.add_argument("--version", action="version", version=f"beamit {__version__}")
-    parser.add_argument("-v", "--verbose", action="store_true", help="verbose logging")
-    parser.add_argument("-q", "--quiet", action="store_true", help="suppress progress")
+    parser.add_argument(
+        "-q", "--quiet", action="store_true", default=default, help="suppress progress"
+    )
     parser.add_argument(
         "--script",
         action="store_true",
+        default=default,
         help=(
             "scripting-friendly output: no progress or chatter, and emit only "
             "machine-readable values on stdout (the transfer ID for 'send', "
             "the saved paths for 'receive')"
         ),
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="beamit",
+        description="Send and receive files via JustBeamIt (v0 API).",
+    )
+    parser.add_argument("--version", action="version", version=f"beamit {__version__}")
+    _add_output_flags(parser, default=False)
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_send = sub.add_parser("send", help="send one or more files")
+    _add_output_flags(p_send, default=argparse.SUPPRESS)
     p_send.add_argument("files", nargs="+", help="local file paths")
     p_send.set_defaults(func=_cmd_send)
 
     p_recv = sub.add_parser("receive", help="receive a transfer by ID")
+    _add_output_flags(p_recv, default=argparse.SUPPRESS)
     p_recv.add_argument("code", help="6-character transfer ID")
     p_recv.add_argument("-d", "--dest", default=".", help="destination directory")
     p_recv.add_argument(
@@ -170,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     p_recv.set_defaults(func=_cmd_receive)
 
     p_info = sub.add_parser("info", help="show a transfer's manifest")
+    _add_output_flags(p_info, default=argparse.SUPPRESS)
     p_info.add_argument("code", help="6-character transfer ID")
     p_info.set_defaults(func=_cmd_info)
 
