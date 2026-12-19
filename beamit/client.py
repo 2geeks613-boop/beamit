@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Optional
 
 from .constants import (
     API_BASE,
@@ -26,7 +26,8 @@ from .constants import (
 from .websocket import WebSocket, WebSocketError
 
 ProgressCallback = Callable[[float], None]
-ProgressDetailCallback = Callable[[float, int, int, float | None], None]
+# Evaluated at import time, so this can't use `float | None` on Python 3.9.
+ProgressDetailCallback = Callable[[float, int, int, Optional[float]], None]
 
 # JustBeamIt's browser client uploads in 10 MiB chunks (Cloudflare rejects
 # larger request bodies). We match that exactly.
