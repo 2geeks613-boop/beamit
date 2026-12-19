@@ -7,13 +7,15 @@ import io
 import json
 import mimetypes
 import os
+import shutil
 import sys
 import time
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from dataclasses import dataclass
-from typing import Callable, Iterable, Optional
+from typing import BinaryIO, Callable, Iterable, Optional
 
 from .constants import (
     API_BASE,
@@ -32,6 +34,9 @@ ProgressDetailCallback = Callable[[float, int, int, Optional[float]], None]
 # JustBeamIt's browser client uploads in 10 MiB chunks (Cloudflare rejects
 # larger request bodies). We match that exactly.
 CHUNK_SIZE = 10 * 1024 * 1024
+
+# Block size for copying downloads to disk.
+COPY_SIZE = 1024 * 1024
 
 # File extensions that are already compressed; deflating them wastes CPU for
 # no size benefit. The browser client does the same (STORE for these).
@@ -221,6 +226,29 @@ class _ChunkedSink(io.RawIOBase):
                 self._buf.clear()
                 self._on_chunk(chunk)
             super().close()
+
+
+def _numbered(path: str, n: int) -> str:
+    """Return "name (n).ext" for "name.ext"."""
+    stem, ext = os.path.splitext(path)
+    return f"{stem} ({n}){ext}"
+
+
+def _create_unique(path: str) -> str:
+    """Create an empty file at `path`, or at a numbered variant if it's taken.
+
+    Returns the path created. Exclusive creation means an existing file (or
+    symlink) is never clobbered, even if it appears at the last moment.
+    """
+    candidate = path
+    n = 0
+    while True:
+        try:
+            with open(candidate, "xb"):
+                return candidate
+        except FileExistsError:
+            n += 1
+            candidate = _numbered(path, n)
 
 
 def _filename_from_disposition(cdisp: str, fallback: str) -> str:
@@ -569,7 +597,11 @@ class BeamIt:
 
     # -- receiver ----------------------------------------------------------
 
-    def _download_archive(self, code: str) -> tuple[bytes, str, str]:
+    def _download_to(self, code: str, out: BinaryIO) -> tuple[str, str]:
+        """Stream the transfer into `out`.
+
+        Returns the (Content-Type, Content-Disposition) header values.
+        """
         self._log(f"GET /transfer/{code}/start")
         url = f"{API_BASE}/transfer/{code}/start"
         headers = {
@@ -584,25 +616,44 @@ class BeamIt:
             "Upgrade-Insecure-Requests": "1",
         }
         req = urllib.request.Request(url, method="GET", headers=headers)
+        where = f"GET /transfer/{code}/start"
         try:
-            with urllib.request.urlopen(req, timeout=WAIT_TIMEOUT) as resp:
-                data = resp.read()
-                ctype = resp.headers.get("Content-Type", "")
-                cdisp = resp.headers.get("Content-Disposition", "")
-            self._log(
-                f"downloaded {len(data)} bytes "
-                f"(Content-Type={ctype!r}, Content-Disposition={cdisp!r})"
-            )
-            return data, ctype, cdisp
+            resp = urllib.request.urlopen(req, timeout=WAIT_TIMEOUT)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")
-            raise BeamItError(
-                f"GET /transfer/{code}/start -> HTTP {exc.code}: {detail}"
-            ) from exc
+            raise BeamItError(f"{where} -> HTTP {exc.code}: {detail}") from exc
         except urllib.error.URLError as exc:
-            raise BeamItError(f"GET /transfer/{code}/start -> {exc.reason}") from exc
-        except (TimeoutError, http.client.HTTPException) as exc:
-            raise BeamItError(f"GET /transfer/{code}/start -> {exc!r}") from exc
+            raise BeamItError(f"{where} -> {exc.reason}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise BeamItError(f"{where} -> {exc!r}") from exc
+
+        received = 0
+        with resp:
+            ctype = resp.headers.get("Content-Type", "")
+            cdisp = resp.headers.get("Content-Disposition", "")
+            length = resp.headers.get("Content-Length")
+            while True:
+                try:
+                    block = resp.read(COPY_SIZE)
+                except (OSError, http.client.HTTPException) as exc:
+                    raise BeamItError(
+                        f"{where} -> download interrupted after "
+                        f"{received} bytes: {exc!r}"
+                    ) from exc
+                if not block:
+                    break
+                out.write(block)
+                received += len(block)
+        # Sized reads don't raise on an early disconnect, so check ourselves.
+        if length is not None and length.isdigit() and received < int(length):
+            raise BeamItError(
+                f"{where} -> download incomplete: got {received} of {length} bytes"
+            )
+        self._log(
+            f"downloaded {received} bytes "
+            f"(Content-Type={ctype!r}, Content-Disposition={cdisp!r})"
+        )
+        return ctype, cdisp
 
     def _wait_for_start(self, code: str, *, timeout: float = WAIT_TIMEOUT) -> None:
         """Wait until the sender has published a manifest for this transfer."""
@@ -640,38 +691,64 @@ class BeamIt:
         wait: bool = True,
         on_progress: ProgressCallback | None = None,
     ) -> list[str]:
-        """Download the transfer and extract it into dest_dir."""
+        """Download the transfer and extract it into dest_dir.
+
+        Existing files are never overwritten: if a name is taken, the new file
+        is saved as "name (1).ext" and so on. Returns the paths actually used.
+        """
         os.makedirs(dest_dir, exist_ok=True)
         if wait:
             self._wait_for_start(code)
-        data, ctype, cdisp = self._download_archive(code)
-        self._log(f"first 64 bytes: {data[:64]!r}")
-        self._log(f"last 64 bytes:  {data[-64:]!r}")
-        if data[:15].lower() == b"<!doctype html>":
+        # Download to a temporary file beside the destination rather than into
+        # memory, so transfers can be larger than the available RAM.
+        tmp_path = _create_unique(os.path.join(dest_dir, f".beamit-{code}.part"))
+        try:
+            with open(tmp_path, "wb") as fh:
+                ctype, cdisp = self._download_to(code, fh)
+            saved = self._save_download(code, tmp_path, dest_dir, ctype, cdisp, raw)
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        if on_progress is not None:
+            on_progress(100.0)
+        return saved
+
+    def _save_download(
+        self, code: str, tmp_path: str, dest_dir: str, ctype: str, cdisp: str, raw: bool
+    ) -> list[str]:
+        """Move or extract a finished download into dest_dir."""
+        with open(tmp_path, "rb") as fh:
+            head = fh.read(64)
+        self._log(f"first 64 bytes: {head!r}")
+        # A real .html file arrives as application/octet-stream; only the
+        # website's own error page is served as something else.
+        if (
+            head[:15].lower() == b"<!doctype html>"
+            and "octet-stream" not in ctype.lower()
+        ):
             raise BeamItError(
                 "GET /start returned the website HTML, not file data. The transfer "
                 "is probably already stopped or expired. Start the receiver before "
                 "the sender finishes uploading (receive waits by default)."
             )
-        if raw:
-            out_path = os.path.join(dest_dir, f"{code}.bin")
-            with open(out_path, "wb") as fh:
-                fh.write(data)
-            self._log(f"saved raw bytes to {out_path} ({len(data)} bytes)")
-            if on_progress is not None:
-                on_progress(100.0)
-            return [out_path]
 
-        is_zip = "zip" in ctype.lower()
-        if is_zip:
-            saved: list[str] = []
-            try:
-                zf = zipfile.ZipFile(io.BytesIO(data))
-            except zipfile.BadZipFile as exc:
-                raise BeamItError(
-                    f"downloaded archive is corrupt or truncated: {exc}"
-                ) from exc
-            with zf:
+        if not raw and "zip" in ctype.lower():
+            return self._extract_zip(tmp_path, dest_dir)
+
+        name = f"{code}.bin"
+        if not raw:
+            name = _filename_from_disposition(cdisp, name)
+            if name in (".", ".."):
+                name = f"{code}.bin"
+        out_path = _create_unique(os.path.join(dest_dir, name))
+        os.replace(tmp_path, out_path)
+        self._log(f"saved {out_path}")
+        return [out_path]
+
+    def _extract_zip(self, zip_path: str, dest_dir: str) -> list[str]:
+        saved: list[str] = []
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
@@ -683,20 +760,16 @@ class BeamIt:
                         continue
                     out_path = os.path.join(dest_dir, *parts)
                     os.makedirs(os.path.dirname(out_path) or dest_dir, exist_ok=True)
-                    with zf.open(info) as src, open(out_path, "wb") as dst:
-                        dst.write(src.read())
+                    out_path = _create_unique(out_path)
+                    try:
+                        with zf.open(info) as src, open(out_path, "wb") as dst:
+                            shutil.copyfileobj(src, dst, COPY_SIZE)
+                    except BaseException:
+                        os.remove(out_path)  # don't leave a truncated file
+                        raise
                     saved.append(out_path)
-            if on_progress is not None:
-                on_progress(100.0)
-            return saved
-
-        safe_name = _filename_from_disposition(cdisp, f"{code}.bin")
-        if safe_name in ("", ".", ".."):
-            safe_name = f"{code}.bin"
-        out_path = os.path.join(dest_dir, safe_name)
-        with open(out_path, "wb") as fh:
-            fh.write(data)
-        self._log(f"saved {out_path} ({len(data)} bytes)")
-        if on_progress is not None:
-            on_progress(100.0)
-        return [out_path]
+        except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+            raise BeamItError(
+                f"downloaded archive is corrupt or truncated: {exc}"
+            ) from exc
+        return saved
