@@ -78,6 +78,14 @@ Inspired by [pybeamit](https://github.com/cartertemm/pybeamit) by Carter Temm
 
 ## Getting it
 
+If you just want the `beamit` command, use [pipx](https://pipx.pypa.io):
+
+```
+pipx install beamit
+```
+
+If you want to use it from your own Python code, use pip:
+
 ```
 pip install beamit
 ```
@@ -116,32 +124,44 @@ $ beamit receive abc123 -d downloads
 downloads/file.zip
 ```
 
+Existing files are never overwritten. If `file.zip` is already there, the new
+one is saved as `file (1).zip`.
+
 And if you just want to peek at a transfer before committing to it:
 
 ```
 $ beamit info abc123
 status: WAITING
 files:  1
-  file.zip (12345 bytes, application/zip)
+  file.zip (12.3 kB, application/zip)
 ```
 
-Flags: `-v/--verbose`, `-q/--quiet`, `--raw` (save bytes verbatim),
-`--no-wait` (skip manifest polling).
+Flags for every command: `-v/--verbose`, `-q/--quiet`, and `--script` (print
+only the transfer ID or the saved paths, for use in scripts).
+
+Flags for `receive`: `-d/--dest` (where to save), `--raw` (save bytes
+verbatim), `--no-wait` (skip manifest polling).
 
 ## Using it as a library
 
 If you'd rather script it yourself:
 
 ```python
+# Sender
 from beamit import BeamIt
 
-b = BeamIt()
+BeamIt().send(["file.zip"], on_code=print, on_progress=lambda p: print(f"{p:.0f}%"))
+```
 
-# Sender
-transfer_id = b.send(["file.zip"], on_code=print, on_progress=lambda p: print(f"{p:.0f}%"))
+`send()` doesn't return until the receiver has connected and the upload is
+finished, so use `on_code` to get the transfer ID while it waits. Then, on the
+other machine:
 
+```python
 # Receiver
-saved = b.receive(transfer_id, "downloads", on_progress=lambda p: print(f"{p:.0f}%"))
+from beamit import BeamIt
+
+saved = BeamIt().receive("abc123", "downloads")
 print(saved)
 ```
 

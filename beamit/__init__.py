@@ -7,9 +7,11 @@ Public API:
 
     from beamit import BeamIt, BeamItError
 
-    b = BeamIt()
-    code = b.send(["file.zip"], on_code=print)
-    b.receive(code, "downloads")
+    # Sender: blocks until the upload is done; on_code gets the ID right away.
+    BeamIt().send(["file.zip"], on_code=print)
+
+    # Receiver, in another process or on another machine:
+    BeamIt().receive("abc123", "downloads")
 """
 
 from .client import (
