@@ -1,5 +1,6 @@
 """Send/receive tests against a local HTTP server. Nothing leaves the machine."""
 
+import gc
 import http.server
 import io
 import os
@@ -192,3 +193,57 @@ def test_send_dot_paths_use_the_real_folder_name(tmp_path, monkeypatch, arg, exp
     write(tmp_path / "top" / "p" / "q" / "f")
     monkeypatch.chdir(tmp_path / "top" / "p")
     assert [arc for _, arc in client._expand_paths([arg])] == [expected]
+
+
+def test_send_file_dated_before_1980(server, tmp_path):
+    old = write(tmp_path / "d" / "old", b"old")
+    write(tmp_path / "d" / "new", b"new")
+    os.utime(old, (0, 0))
+    BeamIt().send([str(tmp_path / "d")])
+    with uploaded_zip(server) as zf:
+        assert zf.read("d/old") == b"old"
+        assert zf.read("d/new") == b"new"
+
+
+def test_send_unreadable_file_fails_before_creating_a_transfer(
+    server, tmp_path, monkeypatch
+):
+    write(tmp_path / "d" / "a")
+    bad = write(tmp_path / "d" / "b")
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        if path == bad:
+            raise PermissionError(13, "Permission denied")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(client, "open", fake_open, raising=False)
+    with pytest.raises(BeamItError, match="Permission denied"):
+        BeamIt().send([str(tmp_path / "d")])
+    assert server.requests == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_send_rejects_a_named_pipe(server, tmp_path):
+    os.mkfifo(tmp_path / "pipe")
+    with pytest.raises(BeamItError, match="not a regular file"):
+        BeamIt().send([str(tmp_path / "pipe")])
+
+
+def test_failure_while_zipping_uploads_nothing(server, tmp_path):
+    good = write(tmp_path / "a", b"a" * 1000)
+    gone = write(tmp_path / "b")
+    real_write = zipfile.ZipFile.write
+
+    def write_then_fail(self, path, *args, **kwargs):
+        if path == gone:
+            raise OSError(5, "Input/output error")
+        return real_write(self, path, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(zipfile.ZipFile, "write", write_then_fail)
+        with pytest.raises(BeamItError, match="error while zipping"):
+            BeamIt().send([good, gone])
+    gc.collect()  # the sink must not flush leftovers when it is destroyed
+    assert server.uploaded == b""
+    assert f"PATCH /transfer/{CODE}/stop" not in server.requests

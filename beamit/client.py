@@ -196,6 +196,17 @@ def _expand_paths(paths: list[str]) -> list[tuple[str, str]]:
     return unique
 
 
+def _check_readable(path: str) -> None:
+    if os.path.exists(path) and not os.path.isfile(path):
+        # Opening a pipe or device could block forever.
+        raise BeamItError(f"not a regular file: {path}")
+    try:
+        with open(path, "rb"):
+            pass
+    except OSError as exc:
+        raise BeamItError(f"cannot open {path}: {exc.strerror or exc}") from exc
+
+
 class _ChunkedSink(io.RawIOBase):
     """A write-only sink that emits fixed-size chunks to a callback.
 
@@ -212,6 +223,7 @@ class _ChunkedSink(io.RawIOBase):
         self._on_chunk = on_chunk
         self._buf = bytearray()
         self.total_written = 0
+        self._aborted = False
 
     def writable(self) -> bool:
         return True
@@ -220,6 +232,8 @@ class _ChunkedSink(io.RawIOBase):
         if self.closed:
             raise ValueError("write to closed sink")
         mv = memoryview(b)
+        if self._aborted:
+            return len(mv)
         self._buf.extend(mv)
         self.total_written += len(mv)
         while len(self._buf) >= self._chunk_size:
@@ -227,6 +241,16 @@ class _ChunkedSink(io.RawIOBase):
             del self._buf[: self._chunk_size]
             self._on_chunk(chunk)
         return len(mv)
+
+    def abort(self) -> None:
+        """Drop buffered data and ignore later writes.
+
+        After a failure, `zipfile` still writes a central directory and
+        closing the sink emits the remainder, which would upload a broken
+        archive.
+        """
+        self._aborted = True
+        self._buf.clear()
 
     def flush(self) -> None:
         # No-op: zipfile calls flush() between entries and before writing the
@@ -520,13 +544,19 @@ class BeamIt:
         sink = _ChunkedSink(CHUNK_SIZE, on_chunk)
         total = len(pairs)
         try:
-            with zipfile.ZipFile(sink, "w") as zf:
+            # strict_timestamps=False clamps dates ZIP can't represent (before
+            # 1980 or after 2107) instead of raising.
+            with zipfile.ZipFile(sink, "w", strict_timestamps=False) as zf:
                 for i, (path, arcname) in enumerate(pairs, 1):
                     size = os.path.getsize(path)
                     method = _compression_for(path)
                     kind = "store" if method == zipfile.ZIP_STORED else "deflate"
                     self._log(f"zipping {i}/{total}: {arcname} ({size} bytes, {kind})")
-                    zf.write(path, arcname=arcname, compress_type=method)
+                    try:
+                        zf.write(path, arcname=arcname, compress_type=method)
+                    except BaseException:
+                        sink.abort()
+                        raise
         except zipfile.LargeZipFile as exc:
             raise BeamItError(
                 "transfer too large for a ZIP archive (ZIP64 required)"
@@ -578,6 +608,9 @@ class BeamIt:
             raise BeamItError("no files to send")
 
         self._log(f"preparing {len(pairs)} file(s)")
+        # Find unreadable files now, not after the receiver has connected.
+        for local, _ in pairs:
+            _check_readable(local)
         entries = [_entry_for(local, arcname=arc) for local, arc in pairs]
         for e in entries:
             self._log(f"  manifest entry: {e.path} ({e.size} bytes, {e.type})")
