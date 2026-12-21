@@ -262,6 +262,12 @@ def test_cli_flags_work_on_either_side(server, tmp_path, capsys, before, after):
     assert out.err == ""
 
 
+def test_cli_send_prints_code_then_link(server, tmp_path, capsys):
+    assert main(["-q", "send", write(tmp_path / "a.txt")]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == [CODE, f"https://justbeamit.com/{CODE}"]
+
+
 @pytest.mark.parametrize("code", ["abc 123", "", "../x"])
 @pytest.mark.parametrize("command", ["info", "receive"])
 def test_cli_invalid_transfer_id(server, capsys, command, code):

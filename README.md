@@ -35,9 +35,11 @@ transfer ID is short enough to read out over the phone.
 
 So the workflow is:
 
-1. You: `beamit send holiday-photos.zip` → prints `transfer ID: abc123`.
-2. You: text the transfer ID to your mum.
-3. Her: opens justbeamit.com, types `abc123`, clicks download.
+1. You: `beamit send holiday-photos.zip` → prints `abc123` and,
+   below it, the link `https://justbeamit.com/abc123`.
+2. You: text the transfer ID (or the link) to your mum.
+3. Her: opens justbeamit.com, types `abc123`, clicks download. Or she just
+   opens the link.
 
 No account on either side, and nothing to install for the person receiving.
 
@@ -105,13 +107,15 @@ their structure:
 
 ```
 $ beamit send file.zip
-transfer ID: abc123
+abc123
+https://justbeamit.com/abc123
 waiting for receiver...
 sent 12.3 MB in 4.5s
 done: abc123
 
 $ beamit send my-folder/
-transfer ID: abc123
+abc123
+https://justbeamit.com/abc123
 waiting for receiver...
 compressed 209.7 MB to 204.2 MB, sent 204.2 MB in 3.1s
 done: abc123

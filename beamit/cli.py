@@ -7,6 +7,7 @@ import sys
 import time
 
 from .client import BeamIt, BeamItError, get_manifest
+from .constants import ORIGIN
 from .version import __version__
 
 
@@ -60,7 +61,9 @@ def _cmd_send(args: argparse.Namespace) -> int:
             # capture it while the upload continues.
             print(code, flush=True)
             return
-        print(f"transfer ID: {code}", flush=True)
+        # The code to type into justbeamit.com, then a link that opens it.
+        print(code, flush=True)
+        print(f"{ORIGIN}/{code}", flush=True)
         print("waiting for receiver...", flush=True)
 
     summary: dict[str, int] = {"input": 0, "uploaded": 0}
